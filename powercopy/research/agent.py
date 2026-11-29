@@ -43,6 +43,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from powercopy.core.budget import BudgetExceeded as CoreBudgetExceeded
 from powercopy.core.budget import TaskBudget
 from powercopy.core.trace import ExecutionTrace, get_current_trace
@@ -69,6 +71,29 @@ from powercopy.research.verification import (
 )
 from powercopy.tools.executor import ToolExecutor
 from powercopy.tools.registry import ToolRegistry
+
+class ExtractedClaim(BaseModel):
+    """Structured Outputs 用的事实提取契约（ADR-010）。
+
+    字段名严格固定为 statement / evidence_ids / exact_quote，
+    服务端强制模型按此输出，根治 fact/evidence_id 漂移。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    statement: str = Field(min_length=1, max_length=1_000)
+    evidence_ids: list[str] = Field(min_length=1)
+    exact_quote: str = Field(default="", max_length=2_000)
+
+
+class ExtractionEnvelope(BaseModel):
+    """事实提取的整体返回结构。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    claims: list[ExtractedClaim] = Field(default_factory=list)
+    unanswered: str = Field(default="", max_length=1_000)
+
 
 # ---------------------------------------------------------------- 系统提示
 
@@ -676,18 +701,25 @@ class ResearchAgent:
             + "\n"
             + json.dumps(snippets, ensure_ascii=False, indent=2)
         )
-        content = self._invoke_json(ctx, EXTRACTOR_PROMPT, prompt)
+        # ADR-010：用 Structured Outputs 强制字段名，根治 fact/evidence_id 漂移。
+        # 若平台不支持，invoke_structured 内部自动降级到提示词模式。
+        content = self._invoke_json(
+            ctx, EXTRACTOR_PROMPT, prompt, schema=ExtractionEnvelope
+        )
         return list(content.get("claims") or [])
 
     # ---- 模型调用 ----
 
     def _invoke_json(
-        self, ctx: ResearchContext, system: str, prompt: str
+        self, ctx: ResearchContext, system: str, prompt: str,
+        *, schema: type | None = None,
     ) -> dict:
         """调用模型并解析 JSON。受 TaskBudget 约束。
 
         Args:
             ctx: 研究上下文，其 budget 是统一预算
+            schema: 可选 Pydantic schema。传入时使用 Structured Outputs
+                （ADR-010），服务端强制字段结构，根治字段名漂移。
 
         Raises:
             BudgetExhausted: 预算耗尽
@@ -711,7 +743,15 @@ class ResearchAgent:
             # 关键：把 budget 传给 LLMClient，让内部每次真实请求
             # （含重试）都受同一预算约束。旧实现在外部 reserve 后
             # 不传 budget，导致内部重试完全不受控。
-            response = self.llm.invoke(messages, budget=budget)
+            #
+            # schema 存在时使用 Structured Outputs（ADR-010）：
+            # 服务端强制字段结构，根治 fact/evidence_id 漂移。
+            if schema is not None and hasattr(self.llm, "invoke_structured"):
+                response = self.llm.invoke_structured(
+                    messages, schema, budget=budget, strict_output=True
+                )
+            else:
+                response = self.llm.invoke(messages, budget=budget)
         except CoreBudgetExceeded as exc:
             if budget is not None and hasattr(budget, "_exhausted_by"):
                 pass

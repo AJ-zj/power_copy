@@ -17,6 +17,44 @@ from powercopy.core.trace import (
 
 logger = logging.getLogger(__name__)
 
+
+def _make_schema_strict(schema: dict) -> dict:
+    """把 Pydantic JSON Schema 规范化为 OpenAI 严格模式要求的结构。
+
+    严格模式（strict=true）要求：
+    1. 每个 object 的 `required` 必须列出**所有**属性
+    2. 每个 object 必须 `additionalProperties: false`
+
+    Pydantic 默认只把必填字段放 required，可选字段缺失，
+    直接传给服务端会报 400。这里递归补齐。
+    """
+
+    import copy
+
+    result = copy.deepcopy(schema)
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "object" or "properties" in node:
+            props = node.get("properties") or {}
+            if props:
+                node["required"] = list(props.keys())
+                node["additionalProperties"] = False
+        for value in (node.get("properties") or {}).values():
+            walk(value)
+        items = node.get("items")
+        if items is not None:
+            walk(items)
+        for value in (node.get("$defs") or {}).values():
+            walk(value)
+        for key in ("anyOf", "oneOf", "allOf"):
+            for value in node.get(key) or []:
+                walk(value)
+
+    walk(result)
+    return result
+
 # 结构化输出格式错误时，追加给模型的修复指令
 FORMAT_REPAIR_INSTRUCTION = (
     "上一次返回的内容不是合法 JSON，或者不符合给定的 JSON Schema。"
@@ -92,12 +130,15 @@ class LLMClient:
         messages,
         model=None,
         *,
-        tools=None
+        tools=None,
+        response_format=None,
     ):
         """单次模型请求（不带重试）
 
         model 参数只是入口名；平台实际路由到哪个模型，
         以返回值里的 "model" 字段为准（见 V1 实测记录）。
+
+        `response_format`：传给 API 的结构化输出约束（ADR-010）。
         """
 
         # 1. 构建 API 请求参数
@@ -108,6 +149,9 @@ class LLMClient:
 
         if tools is not None:
             request["tools"] = tools
+
+        if response_format is not None:
+            request["response_format"] = response_format
 
         # 2. 调用模型
         response = self.client.chat.completions.create(
@@ -162,6 +206,7 @@ class LLMClient:
         budget: TaskBudget | None = None,
         cost_hook=None,
         daily_guard=None,
+        response_format=None,
     ):
         """统一管理模型请求、输出校验与重试。
 
@@ -172,6 +217,7 @@ class LLMClient:
                 **保持 core 层零依赖**：不传就完全不记录。
             daily_guard: 可选的每日预算守卫（`DailyBudgetGuard`）。
                 在每次请求发出前检查当日的请求/Token 上限。
+            response_format: 结构化输出约束（ADR-010）。
         """
 
         policy = self.retry_policy
@@ -211,6 +257,11 @@ class LLMClient:
                 request_options = {}
                 if tools is not None:
                     request_options["tools"] = tools
+
+                # 只在启用 Structured Outputs 时传 response_format，
+                # 避免破坏已有的 monkeypatch（多数替身不接受该 kwarg）
+                if response_format is not None:
+                    request_options["response_format"] = response_format
 
                 result = self._invoke_once(
                     request_messages,
@@ -409,36 +460,85 @@ class LLMClient:
         budget: TaskBudget | None = None,
         cost_hook=None,
         daily_guard=None,
+        strict_output: bool = False,
     ):
-        """结构化输出入口（复用 _execute，避免嵌套重试）。"""
+        """结构化输出入口（复用 _execute，避免嵌套重试）。
+
+        strict_output=False（默认，向后兼容）：提示词要求 JSON + 程序解析校验
+        strict_output=True（ADR-010）：使用 Structured Outputs，
+            把 JSON Schema 传给 API 强制模型输出合规字段。
+            若平台不支持，自动降级到提示词模式。
+        """
 
         json_schema = schema.model_json_schema()
 
-        instruction = (
-            "请严格按照以下 JSON Schema 返回结果。"
-            "只返回 JSON，不要返回 Markdown 或额外解释。\n"
-            + json.dumps(
-                json_schema,
-                ensure_ascii=False
-            )
-        )
+        request_messages = list(messages)
+        response_format = None
 
-        request_messages = [
-            *messages,
-            {
-                "role": "user",
-                "content": instruction
+        if strict_output:
+            # 严格模式要求：每个 object 的 required 必须列出所有属性，
+            # 且必须 additionalProperties:false。Pydantic 生成的 schema
+            # 默认只列必填字段，需规范化后才能被服务端接受。
+            strict_schema = _make_schema_strict(json_schema)
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": schema.__name__,
+                    "schema": strict_schema,
+                    "strict": True,
+                },
             }
-        ]
+        else:
+            # 传统模式：把 schema 写进提示词，靠模型自觉
+            instruction = (
+                "请严格按照以下 JSON Schema 返回结果。"
+                "只返回 JSON，不要返回 Markdown 或额外解释。\n"
+                + json.dumps(json_schema, ensure_ascii=False)
+            )
+            request_messages = [
+                *messages,
+                {"role": "user", "content": instruction},
+            ]
 
-        return self._execute(
-            messages=request_messages,
-            model=model,
-            schema=schema,
-            budget=budget,
-            cost_hook=cost_hook,
-            daily_guard=daily_guard,
-        )
+        try:
+            return self._execute(
+                messages=request_messages,
+                model=model,
+                schema=schema,
+                budget=budget,
+                cost_hook=cost_hook,
+                daily_guard=daily_guard,
+                response_format=response_format,
+            )
+        except Exception as exc:
+            # 降级：平台不支持 Structured Outputs 时回退到提示词模式。
+            # 只捕获明确的结构化输出相关错误，避免吞掉真正的模型错误。
+            message = str(exc).lower()
+            if strict_output and any(
+                marker in message
+                for marker in (
+                    "response_format", "json_schema", "structured output",
+                    "not supported", "unsupported parameter",
+                )
+            ):
+                logger.warning(
+                    "Structured Outputs 不可用，降级到提示词模式：%s",
+                    message[:160],
+                )
+                instruction = (
+                    "请严格按照以下 JSON Schema 返回结果。"
+                    "只返回 JSON，不要返回 Markdown 或额外解释。\n"
+                    + json.dumps(json_schema, ensure_ascii=False)
+                )
+                return self._execute(
+                    messages=[*messages, {"role": "user", "content": instruction}],
+                    model=model,
+                    schema=schema,
+                    budget=budget,
+                    cost_hook=cost_hook,
+                    daily_guard=daily_guard,
+                )
+            raise
 
 
 if __name__ == "__main__":
