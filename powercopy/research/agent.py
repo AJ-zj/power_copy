@@ -612,8 +612,17 @@ class ResearchAgent:
         claims: list[Claim] = []
         for index, item in enumerate(raw):
             try:
-                statement = str(item.get("statement") or "").strip()
+                # 兼容三种模型常用的字段名：
+                # - statement / fact（事实文本）
+                # - evidence_ids（数组）/ evidence_id（单个）
+                # 之前只认 statement + evidence_ids，GPT 返回
+                # fact + evidence_id 时 4 条事实会被静默丢弃。
+                statement = str(
+                    item.get("statement") or item.get("fact") or ""
+                ).strip()
                 ids = [str(x) for x in (item.get("evidence_ids") or [])]
+                if not ids and item.get("evidence_id"):
+                    ids = [str(item["evidence_id"])]
                 if not statement or not ids:
                     continue
                 # 只保留真实存在的 evidence_id
