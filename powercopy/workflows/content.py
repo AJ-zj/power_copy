@@ -253,6 +253,7 @@ class ContentWorkflowService:
         reviewer_llm=None,
         reviser_llm=None,
         model_name: str = "",
+        knowledge_cache=None,
     ):
         """
         Args:
@@ -261,6 +262,8 @@ class ContentWorkflowService:
             research_llm / copywriting_llm / reviewer_llm / reviser_llm:
                 各阶段的模型客户端。None 时按 mode 使用 Mock
             model_name: 模型名（写入结果）
+            knowledge_cache: 可选知识摘要缓存（ADR-011），
+                只缓存「原文→事实摘要」，不影响文案多样性
         """
 
         self.corpus = corpus
@@ -270,6 +273,7 @@ class ContentWorkflowService:
         self.reviewer_llm = reviewer_llm
         self.reviser_llm = reviser_llm
         self.model_name = model_name
+        self.knowledge_cache = knowledge_cache
 
     def run(self, request: ContentWorkflowRequest) -> ContentWorkflowResult:
         """执行完整流程。"""
@@ -311,6 +315,7 @@ class ContentWorkflowService:
             self.corpus,
             budget=research_request.task_budget,
             shared_budget=budget,
+            knowledge_cache=self.knowledge_cache,
         )
         research = research_agent.run(research_request)
         timings["research_ms"] = round((time.perf_counter() - started) * 1000, 1)

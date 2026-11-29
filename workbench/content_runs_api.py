@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from powercopy.copywriting.contracts import GenerationMode, Platform
 from powercopy.core.llm import LLMClient
-from powercopy.ledger import ContentLedger, QualityLedger
+from powercopy.ledger import ContentLedger, KnowledgeCache, QualityLedger
 from powercopy.research.verification import PolicyCorpus
 from powercopy.tools.builtin.policy_tools import build_live_registry
 from workbench.runtime_api import database_path, live_configured
@@ -90,7 +90,13 @@ def _data_ready(project_root: Path) -> bool:
     return database_path(project_root).is_file() and manifest_ready and search_index_ready
 
 
-def _execute_workflow(project_root: Path, request: ContentRunRequest, workflow: ModuleType):
+def _execute_workflow(
+    project_root: Path,
+    request: ContentRunRequest,
+    workflow: ModuleType,
+    *,
+    knowledge_cache=None,
+):
     workflow_request = workflow.ContentWorkflowRequest(**request.service_payload())
     db_path = database_path(project_root)
     rag_dir = resolve_workbench_rag_dir(project_root)
@@ -109,6 +115,7 @@ def _execute_workflow(project_root: Path, request: ContentRunRequest, workflow: 
             reviewer_llm=llm,
             reviser_llm=llm,
             model_name=llm.model,
+            knowledge_cache=knowledge_cache,
         )
         return service.run(workflow_request)
     finally:
@@ -153,6 +160,7 @@ def _serialize_result(result) -> dict:
 def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRouter:
     ledger = ContentLedger(storage_dir / "content.db")
     quality = QualityLedger(storage_dir / "quality.db")
+    kcache = KnowledgeCache(storage_dir / "knowledge.db")
     router = APIRouter(prefix="/content", tags=["content-studio"])
 
     @router.get("/status")
@@ -176,6 +184,11 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
         """生成质量指标（最近 N 天）。"""
         return {"data": quality.summary(days=days)}
 
+    @router.get("/knowledge-cache")
+    def knowledge_cache_stats():
+        """知识摘要缓存统计（ADR-011）。"""
+        return {"data": kcache.stats()}
+
     @router.post("/runs")
     def run(request: ContentRunRequest):
         if request.mode == "live" and (not request.confirm_live or not live_configured(project_root)):
@@ -188,7 +201,9 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
             raise HTTPException(503, detail=DATA_UNAVAILABLE)
 
         try:
-            result = _execute_workflow(project_root, request, workflow)
+            result = _execute_workflow(
+                project_root, request, workflow, knowledge_cache=kcache
+            )
             payload = _serialize_result(result)
         except Exception as error:
             logger.warning("Content workflow execution failed (%s)", type(error).__name__)

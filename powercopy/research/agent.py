@@ -161,6 +161,7 @@ class ResearchAgent:
         planner: Any = None,
         extractor: Any = None,
         shared_budget: Any = None,
+        knowledge_cache: Any = None,
     ):
         """
         Args:
@@ -173,6 +174,9 @@ class ResearchAgent:
             shared_budget: 跨阶段共享的预算（SharedBudget）。
                 传入时**以它为准**，不再另建 TaskBudget ——
                 这样研究、生成、审核共享同一份剩余额度。
+            knowledge_cache: 可选知识摘要缓存（KnowledgeCache，ADR-011）。
+                只缓存「政策原文→事实摘要」，不缓存文案，
+                保证每次生成的文案独立多样。
         """
 
         self.llm = llm
@@ -184,6 +188,7 @@ class ResearchAgent:
         self.planner = planner
         self.extractor = extractor
         self.shared_budget = shared_budget
+        self.knowledge_cache = knowledge_cache
 
     # ---- 主流程 ----
 
@@ -678,35 +683,100 @@ class ResearchAgent:
         self, ctx: ResearchContext, question: str, hits: list[dict]
     ) -> list[dict]:
         # 只给模型必要的最小信息：evidence_id + 原文
-        snippets = [
-            {
-                "evidence_id": compute_evidence_id(
-                    policy_id=str(h["policy_id"]),
-                    version=int(h["version"]),
-                    chunk_id=str(h["chunk_id"]),
-                    start=int(h["start"]),
-                    end=int(h["end"]),
-                ),
+        snippets = []
+        for h in hits:
+            eid = compute_evidence_id(
+                policy_id=str(h["policy_id"]),
+                version=int(h["version"]),
+                chunk_id=str(h["chunk_id"]),
+                start=int(h["start"]),
+                end=int(h["end"]),
+            )
+            snippets.append({
+                "evidence_id": eid,
                 "title": h.get("title"),
                 "text": h.get("text"),
+                "content_sha256": h.get("content_sha256") or "",
+            })
+
+        # ADR-011：先查缓存。命中的证据不再调模型提取事实。
+        # 缓存 key = evidence_id + 内容哈希 + 模型名，政策更新/换模型自动失效。
+        # 只缓存「原文→事实摘要」，文案生成阶段完全不使用缓存。
+        cached_claims: list[dict] = []
+        model_name = str(getattr(self.llm, "model", "unknown"))
+        if self.knowledge_cache is not None:
+            from powercopy.ledger import make_cache_key
+
+            uncached = []
+            for snippet in snippets:
+                key = make_cache_key(
+                    evidence_id=snippet["evidence_id"],
+                    content_sha256=snippet["content_sha256"],
+                    model=model_name,
+                )
+                facts = self.knowledge_cache.get(key)
+                if facts is None:
+                    uncached.append((snippet, key))
+                else:
+                    cached_claims.extend(facts)
+            if uncached:
+                snippets = [s for s, _ in uncached]
+            else:
+                # 全部命中：一次模型调用都不需要
+                return cached_claims
+        else:
+            uncached = []
+
+        # 未命中的证据正常调模型提取
+        content = self._invoke_json(
+            ctx, EXTRACTOR_PROMPT, self._extractor_prompt(question, snippets),
+            schema=ExtractionEnvelope,
+        )
+        new_claims = list(content.get("claims") or [])
+
+        # 把新提取的事实按 evidence_id 写回缓存（只缓存事实摘要）
+        if self.knowledge_cache is not None and uncached:
+            from powercopy.ledger import make_cache_key
+
+            by_eid: dict[str, list[dict]] = {}
+            for claim in new_claims:
+                for eid in claim.get("evidence_ids") or []:
+                    by_eid.setdefault(str(eid), []).append(claim)
+            for snippet, key in uncached:
+                facts = by_eid.get(snippet["evidence_id"])
+                if facts:
+                    self.knowledge_cache.put(
+                        key,
+                        evidence_id=snippet["evidence_id"],
+                        content_sha256=snippet["content_sha256"],
+                        model=model_name,
+                        facts=facts,
+                    )
+
+        return cached_claims + new_claims
+
+    @staticmethod
+    def _extractor_prompt(question: str, snippets: list[dict]) -> str:
+        """构造事实提取提示词（缓存命中时只传未命中的片段）。"""
+
+        # 缓存写入时不希望把 content_sha256 塞进提示词浪费 token
+        clean = [
+            {
+                "evidence_id": s["evidence_id"],
+                "title": s.get("title"),
+                "text": s.get("text"),
             }
-            for h in hits
+            for s in snippets
         ]
-        prompt = (
+        return (
             f"研究问题：{question}\n\n"
             "以下是检索到的政策原文片段。请提取能回答该问题的候选事实。\n"
             '返回格式：{"claims": [{"statement": "...", "evidence_ids": ["..."]}], '
             '"unanswered": "若无法回答，说明原因"}\n\n'
             + PAYLOAD_MARKER
             + "\n"
-            + json.dumps(snippets, ensure_ascii=False, indent=2)
+            + json.dumps(clean, ensure_ascii=False, indent=2)
         )
-        # ADR-010：用 Structured Outputs 强制字段名，根治 fact/evidence_id 漂移。
-        # 若平台不支持，invoke_structured 内部自动降级到提示词模式。
-        content = self._invoke_json(
-            ctx, EXTRACTOR_PROMPT, prompt, schema=ExtractionEnvelope
-        )
-        return list(content.get("claims") or [])
 
     # ---- 模型调用 ----
 
