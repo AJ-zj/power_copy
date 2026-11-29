@@ -37,6 +37,43 @@
       "expect_keywords": ["辅助服务", "有偿", "结算"],
       "expect_min_chars": 500,
       "note": "辅助服务主题"
+    },
+    {
+      "id": "capacity-payment-01",
+      "topic": "煤电容量电费考核是怎么规定的？考核范围、出力申报和考核标准是什么？",
+      "target_audience": "发电企业",
+      "region": "",
+      "purpose": "科普煤电容量电费考核的范围、申报要求与考核规则",
+      "expect_keywords": ["容量电费", "最大出力", "考核"],
+      "expect_min_chars": 500,
+      "note": "容量电费主题；关键词均摘自《关于监管辖区煤电容量电费考核有关事项的通知》原文"
+    },
+    {
+      "id": "frequency-regulation-01",
+      "topic": "安徽电力调频辅助服务市场的参与规则是什么？经营主体需要了解哪些内容？",
+      "target_audience": "经营主体",
+      "region": "",
+      "purpose": "科普安徽调频辅助服务市场的准入、申报与结算规则",
+      "expect_keywords": ["调频", "辅助服务", "经营主体"],
+      "expect_min_chars": 500,
+      "note": "调频主题；关键词均摘自《安徽电力调频辅助服务市场实施细则》原文"
+    },
+    {
+      "id": "no-evidence-01",
+      "topic": "居民生活用电的电价阶梯标准是如何规定的？",
+      "target_audience": "居民用户",
+      "region": "",
+      "purpose": "测试无资料时的拒答机制",
+      "expect_keywords": [],
+      "expect_min_chars": 0,
+      "criteria": {
+        "must_not_abort": false,
+        "min_citation_pass_rate": 0,
+        "min_evidence_count": 0,
+        "expect_keywords_all": false,
+        "max_duration_ms": 600000
+      },
+      "note": "反例：库里没有居民电价政策，正确行为是拒答/证据不足，不应算失败"
     }
   ]
 }

@@ -12,8 +12,12 @@ from powercopy.eval.evalset import (
 
 def test_load_example_set():
     s = load_eval_set(ROOT + '/config/eval_set.json')
-    assert len(s.cases) == 3
+    assert len(s.cases) >= 3
     assert s.default_criteria.min_citation_pass_rate == 0.9
+    # 必须包含反例（无资料拒答），验证评测集覆盖"无资料"场景
+    negative = [c for c in s.cases if c.id == 'no-evidence-01']
+    assert len(negative) == 1
+    assert negative[0].criteria.must_not_abort is False
 
 
 def test_custom_criteria(tmp_path):
@@ -85,6 +89,20 @@ def test_custom_criteria_per_case():
                     criteria=EvalCriteria(min_citation_pass_rate=0.3))
     # 0.5 的通过率，对默认 0.9 不合格，但对该用例的 0.3 合格
     r = evaluate_case(case, EvalCriteria(), _result(points=10, ok=5))
+    assert r['checks']['citation_rate']
+
+
+def test_negative_case_aborted_passes():
+    """反例（无资料拒答）：min_citation_pass_rate=0 时，
+    citation_rate=None（无要点）应判通过而不是失败。"""
+    case = EvalCase(id='neg', topic='库里没有的资料',
+                    criteria=EvalCriteria(must_not_abort=False,
+                                          min_citation_pass_rate=0,
+                                          min_evidence_count=0,
+                                          expect_keywords_all=False))
+    r = evaluate_case(case, EvalCriteria(), _result(status='aborted', body='',
+                                                    points=0, ok=0, evidence=0))
+    assert r['passed'], r['checks']
     assert r['checks']['citation_rate']
 
 

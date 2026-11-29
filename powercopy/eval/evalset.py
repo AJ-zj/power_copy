@@ -116,10 +116,16 @@ def evaluate_case(
     checks["not_aborted"] = (not aborted) if criteria.must_not_abort else True
     details["status"] = result.get("status")
 
-    # 2. 引用通过率（无要点时视为不通过，因为没产物）
-    checks["citation_rate"] = (
-        citation_rate is not None and citation_rate >= criteria.min_citation_pass_rate
-    )
+    # 2. 引用通过率
+    # 注意：当标准为 0（如"无资料拒答"反例）时，没有要点也应判通过——
+    # 反例的期望就是"不产出文案"，此时 citation_rate=None 是正确行为。
+    if criteria.min_citation_pass_rate <= 0:
+        checks["citation_rate"] = True
+    else:
+        checks["citation_rate"] = (
+            citation_rate is not None
+            and citation_rate >= criteria.min_citation_pass_rate
+        )
     details["citation_pass_rate"] = citation_rate
     details["min_required"] = criteria.min_citation_pass_rate
 
