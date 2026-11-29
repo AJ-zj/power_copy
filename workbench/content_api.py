@@ -250,10 +250,44 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
 
     @router.get("/settings")
     def all_settings(category: str | None = Query(default=None)):
-        return {"data": {"settings": admin.all_settings(category=category)}}
+        settings = admin.all_settings(category=category)
+
+        # ADR-012：模型配置以 .env 为唯一真相源。
+        # admin.db 里的 model.name / model.mode 是历史遗留的摆设值，
+        # 生成实际只读 .env。这里用 .env 覆盖显示，避免误导。
+        import os
+        from dotenv import load_dotenv
+
+        env_path = project_root / ".env"
+        if env_path.is_file():
+            load_dotenv(env_path, override=False)
+        real_model = os.getenv("LLM_MODEL", "")
+        # live 是否可用由后端启动开关决定（见 content_runs_api.live_configured）
+        live_enabled = os.getenv("POWERCOPY_WORKBENCH_ALLOW_LIVE", "") in (
+            "1", "true", "True"
+        )
+
+        for row in settings:
+            if row.get("key") == "model.name" and real_model:
+                row["value"] = real_model
+                row["readonly"] = True
+                row["label"] = "生成模型（由 .env 控制）"
+            elif row.get("key") == "model.mode":
+                # 真实模式由前端每次选择 + 后端开关决定，不是固定值
+                row["value"] = "live" if live_enabled else "mock（live 未启用）"
+                row["readonly"] = True
+                row["label"] = "运行模式（由请求与后端开关决定）"
+
+        return {"data": {"settings": settings}}
 
     @router.put("/settings/{key}")
     def update_setting(key: str, payload: SettingUpdateRequest):
+        # ADR-012：模型名/模式由 .env 控制，后台写入无效，直接拒绝。
+        if key in ("model.name", "model.mode"):
+            raise HTTPException(
+                400,
+                f"{key} 由 .env 控制，后台不可修改；请编辑 .env 并重启后端",
+            )
         try:
             admin.set_setting(key, payload.value)
         except KeyError as exc:

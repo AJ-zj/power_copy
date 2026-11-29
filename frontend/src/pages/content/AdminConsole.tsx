@@ -9,7 +9,15 @@ interface SourceRow {
   enabled: number; confirmed: number; confirmed_note: string
   last_status: string; last_success_at: string | null; note: string
 }
-interface SettingRow { key: string; value: string; category: string; label: string }
+interface SettingRow { key: string; value: string; category: string; label: string; readonly?: boolean }
+interface QualityData {
+  runs_in_window: number; aborted_in_window: number;
+  citation_pass_rate: number | null; avg_evidence_count: number | null;
+  avg_duration_ms: number | null; total_tokens_in_window: number;
+  recent: Array<{ model: string; final_status: string; evidence_count: number;
+                  citations_ok: number; points_total: number; aborted: number }>;
+}
+interface CacheData { entries: number; total_hits: number; note: string }
 
 const FREQ_LABEL: Record<string, string> = {
   daily: '每天', weekly: '每周', manual: '手动',
@@ -19,9 +27,11 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 export default function AdminConsole() {
-  const [tab, setTab] = useState<'sources' | 'settings'>('sources')
+  const [tab, setTab] = useState<'sources' | 'settings' | 'health'>('sources')
   const [sources, setSources] = useState<SourceRow[] | null>(null)
   const [settings, setSettings] = useState<SettingRow[] | null>(null)
+  const [quality, setQuality] = useState<QualityData | null>(null)
+  const [cache, setCache] = useState<CacheData | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
@@ -61,10 +71,23 @@ export default function AdminConsole() {
     } catch (e) { setError((e as Error).message) }
   }, [])
 
+  const loadHealth = useCallback(async () => {
+    setError('')
+    try {
+      const [q, c] = await Promise.all([
+        get<QualityData>('/content/quality'),
+        get<CacheData>('/content/knowledge-cache'),
+      ])
+      setQuality(q)
+      setCache(c)
+    } catch (e) { setError((e as Error).message) }
+  }, [])
+
   useEffect(() => {
     if (tab === 'sources') void loadSources()
-    else void loadSettings()
-  }, [tab, loadSources, loadSettings])
+    else if (tab === 'settings') void loadSettings()
+    else void loadHealth()
+  }, [tab, loadSources, loadSettings, loadHealth])
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -172,6 +195,8 @@ export default function AdminConsole() {
         onClick={() => setTab('sources')}>采集源</button>
       <button className={`admin-tab ${tab === 'settings' ? 'is-active' : ''}`}
         onClick={() => setTab('settings')}>模型与生成配置</button>
+      <button className={`admin-tab ${tab === 'health' ? 'is-active' : ''}`}
+        onClick={() => setTab('health')}>运行状况</button>
     </div>
 
     {error && <ErrorState message={error} retry={tab === 'sources' ? loadSources : loadSettings} />}
@@ -250,17 +275,97 @@ export default function AdminConsole() {
                   <strong>{row.label || row.key}</strong>
                   <code>{row.key}</code>
                 </label>
-                <input
-                  className="input"
-                  defaultValue={row.value}
-                  onBlur={e => {
-                    if (e.target.value !== row.value) void saveSetting(row, e.target.value)
-                  }}
-                />
+                {row.readonly ? (
+                  <input className="input" value={row.value} readOnly
+                    title="该项由 .env 控制，请编辑 .env 并重启后端" />
+                ) : (
+                  <input
+                    className="input"
+                    defaultValue={row.value}
+                    onBlur={e => {
+                      if (e.target.value !== row.value) void saveSetting(row, e.target.value)
+                    }}
+                  />
+                )}
               </div>
             ))}
-            <p className="admin-hint">修改后自动保存（失焦时）。模型名改动即时生效，无需重启。</p>
+            <p className="admin-hint">修改后自动保存（失焦时）。标记"由 .env 控制"的项为只读，需编辑 .env 并重启后端。</p>
           </Panel>
+        )
+    )}
+
+    {tab === 'health' && (
+      !quality || !cache
+        ? <Loading />
+        : (
+          <div className="admin-health">
+            <Panel>
+              <h3>生成质量（近 7 天）</h3>
+              <div className="admin-metrics">
+                <div className="metric">
+                  <span className="metric-value">{quality.runs_in_window}</span>
+                  <span className="metric-label">生成次数</span>
+                </div>
+                <div className="metric">
+                  <span className="metric-value">
+                    {quality.citation_pass_rate === null
+                      ? '—' : `${(quality.citation_pass_rate * 100).toFixed(0)}%`}
+                  </span>
+                  <span className="metric-label">引用校验通过率</span>
+                </div>
+                <div className="metric">
+                  <span className="metric-value">{quality.avg_evidence_count ?? '—'}</span>
+                  <span className="metric-label">平均证据数</span>
+                </div>
+                <div className="metric">
+                  <span className="metric-value">
+                    {quality.avg_duration_ms === null
+                      ? '—' : `${(quality.avg_duration_ms / 1000).toFixed(0)}s`}
+                  </span>
+                  <span className="metric-label">平均耗时</span>
+                </div>
+                <div className="metric">
+                  <span className="metric-value">{quality.aborted_in_window}</span>
+                  <span className="metric-label">证据不足中止</span>
+                </div>
+              </div>
+              <p className="admin-hint">
+                引用通过率 = 审核通过引用数 / 要点数；"证据不足中止"是主动拒答，不是故障。
+              </p>
+            </Panel>
+            <Panel>
+              <h3>知识缓存</h3>
+              <div className="admin-metrics">
+                <div className="metric">
+                  <span className="metric-value">{cache.entries}</span>
+                  <span className="metric-label">缓存条目</span>
+                </div>
+                <div className="metric">
+                  <span className="metric-value">{cache.total_hits}</span>
+                  <span className="metric-label">命中次数</span>
+                </div>
+              </div>
+              <p className="admin-hint">{cache.note}</p>
+            </Panel>
+            <Panel>
+              <h3>最近生成</h3>
+              <table className="admin-table">
+                <thead><tr>
+                  <th>模型</th><th>状态</th><th>证据</th><th>引用校验</th>
+                </tr></thead>
+                <tbody>
+                  {quality.recent.slice(0, 8).map((r, i) => (
+                    <tr key={i}>
+                      <td>{r.model}</td>
+                      <td>{r.final_status}</td>
+                      <td>{r.evidence_count}</td>
+                      <td>{r.citations_ok}/{r.points_total}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Panel>
+          </div>
         )
     )}
   </>

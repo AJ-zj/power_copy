@@ -195,6 +195,25 @@
 }
 .admin-form-wide { grid-column: 1 / -1; }
 
+.admin-health { display: flex; flex-direction: column; gap: 16px; }
+.admin-health h3 { margin: 0 0 14px; font-size: 15px; }
+.admin-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+}
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: #0d1e24;
+  border: 1px solid #325362;
+  border-radius: 6px;
+}
+.metric-value { font-size: 22px; font-weight: 600; color: var(--accent, #4cc2d4); }
+.metric-label { font-size: 12px; color: var(--muted, #8fa3ad); }
+
 .admin-table-wrap { overflow-x: auto; }
 .admin-table {
   width: 100%;
