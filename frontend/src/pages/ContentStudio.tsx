@@ -278,7 +278,7 @@ export default function ContentStudio() {
               <ShieldAlert size={15} aria-hidden="true" /><span>{research.policy_validity_note}</span>
             </div>}
             {research.research_questions.length > 0 && <ol className="content-question-list">
-              {research.research_questions.map(question => <li key={question.question_id}>
+              {(research.research_questions ?? []).map(question => <li key={question.question_id}>
                 <span>{question.text}</span><Badge tone={question.answered ? 'accent' : 'warning'}>{question.answered ? '已有候选依据' : '未解决'}</Badge>
                 {question.answer && <p>{question.answer}</p>}
               </li>)}
@@ -345,10 +345,10 @@ export default function ContentStudio() {
               <span>{draftStatistics.human_confirmation_available ? '人工确认通道可用' : '人工确认通道未实现'}</span>
             </div>}
             {editableDraft.review_notes.length > 0 && <div className="content-open-questions">
-              <strong>人工审核待办</strong><ul>{editableDraft.review_notes.map((note, index) => <li key={`${index}-${note}`}>{note}</li>)}</ul>
+              <strong>人工审核待办</strong><ul>{(editableDraft.review_notes ?? []).map((note, index) => <li key={`${index}-${note}`}>{note}</li>)}</ul>
             </div>}
             {editableDraft.key_points.length > 0 && <div className="content-key-points"><strong>{edited ? '生成版本的事实要点与证据' : '事实要点与证据关联'}</strong>
-              <ul>{editableDraft.key_points.map(point => <li key={point.point_id}>
+              <ul>{(editableDraft.key_points ?? []).map(point => <li key={point.point_id}>
                 <p>{point.text}</p><StatusBadge value={point.semantic_status} />
                 <div className="content-actions">{point.evidence_ids.map(id => evidenceById.has(id) && <button
                   key={id} type="button" className="button button-quiet" onClick={() => {
@@ -393,7 +393,7 @@ export default function ContentStudio() {
             {evidenceItems.map(item => <EvidenceCard item={item} key={item.evidence_id} selected={selectedEvidence === item.evidence_id} />)}
           </div> : <Empty title="本次研究未返回证据" />}
           {research.verification_issues.length > 0 && <div className="content-open-questions">
-            <strong>引文核验问题</strong><ul>{research.verification_issues.map((issue, index) =>
+            <strong>引文核验问题</strong><ul>{(research.verification_issues ?? []).map((issue, index) =>
               <li key={`${issue.code}-${index}`}>{issue.code}{issue.detail && ` · ${issue.detail}`}</li>,
             )}</ul>
           </div>}
@@ -427,13 +427,13 @@ function ReviewSummary({ run, edited }: { run: ContentRun; edited: boolean }) {
     <p className="content-validity" role="note"><ShieldAlert size={15} aria-hidden="true" />
       <span>{report.fact_support_llm_used ? '事实支持性为机器审核，待专家核实。' : '事实支持性待人工确认。'}</span>
     </p>
-    <dl>{report.dimension_results.map(dimension => <div key={dimension.dimension}>
+    <dl>{(report.dimension_results ?? []).map(dimension => <div key={dimension.dimension}>
       <dt>{labels[dimension.dimension] ?? dimension.dimension}</dt><dd><StatusBadge value={dimension.verdict} />
         {dimension.detail && <p>{dimension.detail}</p>}</dd>
     </div>)}</dl>
-    {report.issues.length > 0 && <ul className="content-review-list">{report.issues.map(issue =>
+    {report.issues.length > 0 && <ul className="content-review-list">{(report.issues ?? []).map(issue =>
       <li key={issue.issue_id}><strong>{issue.code}</strong><p>{issue.message}</p></li>)}</ul>}
-    {run.revision_records.map(revision => <details key={revision.revision_id} className="content-evidence">
+    {(run.revision_records ?? []).map(revision => <details key={revision.revision_id} className="content-evidence">
       <summary>自动修订 · {statusLabels[revision.status] ?? revision.status}</summary>
       {revision.changed && <>
         <h3>修订前</h3><blockquote>{revision.before_title}{'\n'}{revision.before_body}</blockquote>

@@ -142,6 +142,7 @@ def _serialize_result(result) -> dict:
         "review_report": payload["review"],
         "review_statistics": review.statistics() if review is not None else None,
         "revision": payload["revision"],
+        "revision_records": [payload["revision"]] if payload["revision"] else [],
         "budget": payload["budget_snapshot"],
         "stage_timings_ms": payload["stage_timings_ms"],
         "requires_human": result.requires_human(),
