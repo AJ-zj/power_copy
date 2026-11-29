@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -45,7 +46,10 @@ CREATE TABLE IF NOT EXISTS generation_metrics (
     revision_used   INTEGER NOT NULL DEFAULT 0,
     aborted         INTEGER NOT NULL DEFAULT 0,
     duration_ms     INTEGER NOT NULL DEFAULT 0,
-    total_tokens    INTEGER
+    total_tokens    INTEGER,
+    config_hash     TEXT NOT NULL DEFAULT '',
+    prompt_versions TEXT NOT NULL DEFAULT '{}',
+    is_eval         INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_metrics_day ON generation_metrics(beijing_day);
@@ -74,6 +78,19 @@ class QualityLedger:
     def _init(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            # ADR-013：向后兼容旧库——补加版本字段（已存在则跳过）
+            existing = {
+                r[1] for r in conn.execute("PRAGMA table_info(generation_metrics)")
+            }
+            for col, ddl in (
+                ("config_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("prompt_versions", "TEXT NOT NULL DEFAULT '{}'"),
+                ("is_eval", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col not in existing:
+                    conn.execute(
+                        f"ALTER TABLE generation_metrics ADD COLUMN {col} {ddl}"
+                    )
             conn.execute(
                 "INSERT OR IGNORE INTO schema_meta(key,value) VALUES(?,?)",
                 ("schema_version", SCHEMA_VERSION),
@@ -91,8 +108,9 @@ class QualityLedger:
                     request_id, article_id, beijing_day, created_at,
                     model, mode, final_status, evidence_count,
                     claims_total, claims_verified, points_total, citations_ok,
-                    review_status, revision_used, aborted, duration_ms, total_tokens
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    review_status, revision_used, aborted, duration_ms, total_tokens,
+                    config_hash, prompt_versions, is_eval
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     kw["request_id"],
@@ -112,6 +130,9 @@ class QualityLedger:
                     int(bool(kw.get("aborted"))),
                     int(kw.get("duration_ms") or 0),
                     kw.get("total_tokens"),
+                    kw.get("config_hash", ""),
+                    json.dumps(kw.get("prompt_versions") or {}, ensure_ascii=False),
+                    int(bool(kw.get("is_eval"))),
                 ),
             )
 
@@ -189,6 +210,96 @@ class QualityLedger:
                 "aborted=证据不足主动停止（不是故障）"
             ),
         }
+
+
+    def compare(self, config_hash_a: str, config_hash_b: str) -> dict:
+        """对比两个版本的关键指标（ADR-013）。
+
+        返回每版的样本数、引用通过率、平均耗时、平均证据数，
+        以及 B 相对 A 的差异，用于决定保留哪个版本。
+        """
+
+        def stats(hash_value: str) -> dict:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS runs,
+                           SUM(aborted) AS aborts,
+                           AVG(evidence_count) AS avg_evidence,
+                           AVG(duration_ms) AS avg_duration,
+                           AVG(total_tokens) AS avg_tokens,
+                           AVG(points_total) AS avg_points,
+                           AVG(citations_ok) AS avg_ok
+                    FROM generation_metrics
+                    WHERE config_hash=?
+                    """,
+                    (hash_value,),
+                ).fetchone()
+            d = dict(row)
+            runs = d.get("runs") or 0
+            points = d.get("avg_points") or 0
+            ok = d.get("avg_ok") or 0
+            return {
+                "runs": runs,
+                "aborted": int(d.get("aborts") or 0),
+                "citation_pass_rate": round(ok / points, 4) if points else None,
+                "avg_evidence": (
+                    round(d["avg_evidence"], 2)
+                    if d.get("avg_evidence") is not None else None
+                ),
+                "avg_duration_ms": (
+                    round(d["avg_duration"])
+                    if d.get("avg_duration") is not None else None
+                ),
+                "avg_tokens": (
+                    round(d["avg_tokens"])
+                    if d.get("avg_tokens") is not None else None
+                ),
+            }
+
+        a = stats(config_hash_a)
+        b = stats(config_hash_b)
+
+        def delta(key: str):
+            va, vb = a.get(key), b.get(key)
+            if va is None or vb is None:
+                return None
+            return round(vb - va, 4)
+
+        return {
+            "a": {"config_hash": config_hash_a, **a},
+            "b": {"config_hash": config_hash_b, **b},
+            "delta": {
+                "citation_pass_rate": delta("citation_pass_rate"),
+                "avg_duration_ms": delta("avg_duration_ms"),
+                "avg_tokens": delta("avg_tokens"),
+                "avg_evidence": delta("avg_evidence"),
+            },
+            "note": (
+                "delta>0 表示 B 比 A 高；耗时/token 的 delta<0 才更好"
+            ),
+        }
+
+    def version_stats(self) -> list[dict]:
+        """按版本分组统计（线上任务，排除评测集）。"""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT config_hash, prompt_versions,
+                       COUNT(*) AS runs, SUM(aborted) AS aborts,
+                       AVG(citations_ok*1.0/NULLIF(points_total,0)) AS citation_rate,
+                       AVG(duration_ms) AS avg_duration,
+                       AVG(total_tokens) AS avg_tokens,
+                       MIN(created_at) AS first_seen,
+                       MAX(created_at) AS last_seen
+                FROM generation_metrics
+                WHERE config_hash != '' AND is_eval=0
+                GROUP BY config_hash
+                ORDER BY last_seen DESC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
 
 
 __all__ = ["QualityLedger", "SCHEMA_VERSION"]

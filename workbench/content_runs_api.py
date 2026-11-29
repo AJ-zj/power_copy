@@ -10,6 +10,7 @@ from importlib import import_module
 import logging
 from pathlib import Path
 from types import ModuleType
+import os
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -189,6 +190,16 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
         """知识摘要缓存统计（ADR-011）。"""
         return {"data": kcache.stats()}
 
+    @router.get("/quality/versions")
+    def quality_versions():
+        """按版本分组的指标（ADR-013），用于看新旧版本差异。"""
+        return {"data": quality.version_stats()}
+
+    @router.get("/quality/compare")
+    def quality_compare(a: str = Query(...), b: str = Query(...)):
+        """对比两个 config_hash 的指标（ADR-013）。"""
+        return {"data": quality.compare(a, b)}
+
     @router.post("/runs")
     def run(request: ContentRunRequest):
         if request.mode == "live" and (not request.confirm_live or not live_configured(project_root)):
@@ -252,10 +263,25 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
         duration_ms = sum(
             int(v) for v in timing.values() if isinstance(v, (int, float))
         )
+        # ADR-013：版本标识。把模型+提示词版本+关键配置算成哈希，
+        # 让改提示词/换模型后的指标能自动分组对比。
+        from powercopy.versioning import compute_config_hash, prompt_versions
+
+        effective_model = draft_payload.get("model_name", "") or os.getenv(
+            "LLM_MODEL", ""
+        )
+        config_hash = compute_config_hash(
+            model=effective_model,
+            max_revisions=int(request.max_revisions),
+            target_chars=int(request.target_chars),
+        )
+
         quality.record(
             request_id=result.task_id,
             article_id=article_id if body else "",
-            model=payload.get("generation_mode") and draft_payload.get("model_name", ""),
+            model=effective_model,
+            config_hash=config_hash,
+            prompt_versions=prompt_versions(),
             mode=payload["generation_mode"],
             final_status=payload["status"],
             evidence_count=len(
