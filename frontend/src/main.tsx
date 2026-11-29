@@ -5,6 +5,7 @@ import { routeLabel, WorkbenchLayout } from './layouts/WorkbenchLayout'
 import Overview from './pages/Overview'
 import { Observability, Playground, ToolsPage } from './pages/Runtime'
 import AdminConsole from './pages/content/AdminConsole'
+import ContentStudio from './pages/ContentStudio'
 import ContentLibrary from './pages/content/ContentLibrary'
 import DataCenter from './pages/data/DataCenter'
 import type { DataView } from './pages/data/models'
@@ -36,6 +37,7 @@ function App() {
   else if (route === '/playground') page = <Playground result={result} setResult={setResult} />
   else if (route === '/tools') page = <ToolsPage />
   else if (route === '/observability') page = <Observability result={result} />
+  else if (route === '/content/studio') page = <ContentStudio />
   else if (route === '/content/library') page = <ContentLibrary />
   else if (route === '/admin/console') page = <AdminConsole />
   else if (label && route.startsWith('/data/')) page = <DataCenter view={route.slice(6) as DataView} />

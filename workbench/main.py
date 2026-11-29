@@ -24,6 +24,7 @@ if os.environ.get("POWERCOPY_WORKBENCH_ALLOW_LIVE") == "1":
 
 from powercopy.api.main import app
 from workbench.content_api import build_admin_router, build_articles_router
+from workbench.content_runs_api import build_content_runs_router
 from workbench.data_api import build_data_router, overview_data
 from workbench.runtime_api import build_runtime_router
 
@@ -69,6 +70,7 @@ async def http_error(_request: Request, exc: HTTPException):
 app.include_router(build_data_router(PROJECT), prefix=PREFIX)
 app.include_router(build_runtime_router(PROJECT), prefix=PREFIX)
 app.include_router(build_articles_router(PROJECT / "storage"), prefix=PREFIX)
+app.include_router(build_content_runs_router(PROJECT, PROJECT / "storage"), prefix=PREFIX)
 app.include_router(build_admin_router(PROJECT, PROJECT / "storage"), prefix=PREFIX)
 
 

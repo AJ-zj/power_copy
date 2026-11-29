@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import {
   Activity, Archive, ArrowUpRight, AudioLines, Blocks, BookOpen, ChevronRight, Database,
   FileClock, FlaskConical, GitBranch, Globe2, LayoutDashboard, Layers3, Menu, Network,
-  PenLine, Radio, ScanLine, Settings2, Wrench, X, Zap,
+  FileText, PenLine, Radio, ScanLine, Settings2, Wrench, X, Zap,
 } from 'lucide-react'
 import { useApi } from '../hooks/useApi'
 import type { RuntimeInfo } from '../types/workbench'
@@ -33,7 +33,8 @@ const roadmap = [
 ]
 
 const content = [
-  { path: '/content/library', label: '文案库', icon: PenLine },
+  { path: '/content/studio', label: 'Content Studio', icon: PenLine },
+  { path: '/content/library', label: '文案库', icon: FileText },
 ]
 
 const admin = [
