@@ -25,6 +25,25 @@ export default function AdminConsole() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
+  const [showAdd, setShowAdd] = useState(false)
+  const [newSource, setNewSource] = useState({
+    source_key: '', name: '', allowed_host: '', target_key: '',
+    url: '', content_kind: 'policy', frequency: 'weekly',
+  })
+
+  const updateNew = (key: keyof typeof newSource, value: string) => {
+    setNewSource(prev => ({ ...prev, [key]: value }))
+  }
+
+  const addSource = () => runAction(async () => {
+    await post('/admin/sources', newSource)
+    setShowAdd(false)
+    setNewSource({
+      source_key: '', name: '', allowed_host: '', target_key: '',
+      url: '', content_kind: 'policy', frequency: 'weekly',
+    })
+    await loadSources()
+  })
 
   const loadSources = useCallback(async () => {
     setError('')
@@ -101,7 +120,52 @@ export default function AdminConsole() {
       <button className="button" disabled={busy} onClick={() => void importBuiltin()}>
         导入内置源
       </button>
+      <button className="button button--primary" disabled={busy}
+        onClick={() => setShowAdd(prev => !prev)}>
+        {showAdd ? '取消添加' : '+ 手动添加源'}
+      </button>
     </PageHeading>
+
+    {showAdd && (
+      <Panel className="admin-add-form">
+        <h3>添加采集源</h3>
+        <p className="admin-hint">
+          只允许 https；域名须与允许主机一致；添加后默认为「待确认」，需点确认才会采集。
+        </p>
+        <div className="admin-form-grid">
+          <label>来源标识<input className="input" placeholder="如 jx_ndrc"
+            value={newSource.source_key}
+            onChange={e => updateNew('source_key', e.target.value)} /></label>
+          <label>来源名称<input className="input" placeholder="如 江西省发改委"
+            value={newSource.name}
+            onChange={e => updateNew('name', e.target.value)} /></label>
+          <label>允许域名<input className="input" placeholder="如 zfxxgk.jxndrc.gov.cn"
+            value={newSource.allowed_host}
+            onChange={e => updateNew('allowed_host', e.target.value)} /></label>
+          <label>目标标识<input className="input" placeholder="如 policy_index"
+            value={newSource.target_key}
+            onChange={e => updateNew('target_key', e.target.value)} /></label>
+          <label className="admin-form-wide">政策网址<input className="input"
+            placeholder="https://... 政策正文页或列表页"
+            value={newSource.url}
+            onChange={e => updateNew('url', e.target.value)} /></label>
+          <label>类型<select className="input" value={newSource.content_kind}
+            onChange={e => updateNew('content_kind', e.target.value)}>
+            <option value="policy">政策正文</option>
+            <option value="index">政策列表</option>
+            <option value="market_news">市场动态</option>
+          </select></label>
+          <label>频率<select className="input" value={newSource.frequency}
+            onChange={e => updateNew('frequency', e.target.value)}>
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+            <option value="manual">手动</option>
+          </select></label>
+        </div>
+        <button className="button button--primary" disabled={busy}
+          onClick={() => void addSource()}>保存源</button>
+      </Panel>
+    )}
 
     <div className="admin-tabs">
       <button className={`admin-tab ${tab === 'sources' ? 'is-active' : ''}`}

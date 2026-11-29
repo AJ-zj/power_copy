@@ -179,6 +179,22 @@
   color: #78e9bf;
   font-size: 13px;
 }
+.admin-add-form { margin-bottom: 16px; }
+.admin-add-form h3 { margin: 0 0 6px; font-size: 15px; }
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.admin-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+}
+.admin-form-wide { grid-column: 1 / -1; }
+
 .admin-table-wrap { overflow-x: auto; }
 .admin-table {
   width: 100%;
