@@ -24,6 +24,9 @@ export const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, {
 export const post = <T>(path: string, body: unknown, signal?: AbortSignal) => request<T>(path, {
   method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
+export const put = <T>(path: string, body: unknown, signal?: AbortSignal) => request<T>(path, {
+  method: 'PUT', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
 
 export function officialLink(value?: string | null) {
   if (!value) return undefined

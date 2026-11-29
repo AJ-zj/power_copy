@@ -1,0 +1,229 @@
+.content-filter {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.content-filter .input {
+  max-width: 260px;
+}
+
+.content-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.content-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.content-row {
+  text-align: left;
+  border: 1px solid var(--border, #d9dfeb);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.content-row:hover { border-color: #00318d; }
+.content-row.is-active {
+  border-color: #00318d;
+  box-shadow: 0 0 0 2px rgba(0, 49, 141, 0.12);
+}
+.content-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.content-row-meta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #5b6472;
+}
+.content-row-topic {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #8a93a3;
+}
+
+.content-detail h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+.content-meta-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #5b6472;
+}
+.content-versions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.version-pill {
+  border: 1px solid var(--border, #d9dfeb);
+  background: #fff;
+  border-radius: 999px;
+  padding: 3px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.version-pill.is-active {
+  border-color: #00318d;
+  background: #00318d;
+  color: #fff;
+}
+
+.content-body-title {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 600;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border, #eef1f6);
+}
+
+.content-body pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  font-family: inherit;
+  line-height: 1.8;
+  max-height: 480px;
+  overflow-y: auto;
+}
+.content-notes {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.content-notes ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.content-notes li {
+  margin-bottom: 4px;
+}
+
+.content-actions {
+  display: flex;
+  gap: 10px;
+  margin: 14px 0;
+  flex-wrap: wrap;
+}
+.button--danger { border-color: #d33; color: #d33; }
+.button--primary { background: #00318d; color: #fff; border-color: #00318d; }
+
+.content-logs { margin-top: 6px; font-size: 13px; }
+.content-log-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.content-log-row p {
+  width: 100%;
+  margin: 0;
+  color: #5b6472;
+}
+.content-log-time { color: #8a93a3; font-size: 12px; }
+
+/* ---------- Admin ---------- */
+.admin-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.admin-tab {
+  border: 1px solid var(--border, #d9dfeb);
+  background: #fff;
+  padding: 6px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.admin-tab.is-active {
+  background: #00318d;
+  border-color: #00318d;
+  color: #fff;
+}
+.admin-saved {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #e8f5e9;
+  color: #2e7d32;
+  font-size: 13px;
+}
+.admin-table-wrap { overflow-x: auto; }
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.admin-table th, .admin-table td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border, #e3e8f0);
+  vertical-align: top;
+}
+.admin-table th { font-size: 12px; color: #5b6472; }
+.admin-url {
+  font-size: 11px;
+  color: #8a93a3;
+  word-break: break-all;
+  margin-top: 2px;
+}
+.admin-note {
+  font-size: 11px;
+  color: #8a93a3;
+  margin-top: 2px;
+}
+.toggle {
+  border: 1px solid var(--border, #d9dfeb);
+  background: #fff;
+  padding: 4px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.toggle.is-on {
+  background: #2e7d32;
+  border-color: #2e7d32;
+  color: #fff;
+}
+
+.admin-settings { padding: 16px; }
+.admin-setting-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(160px, 240px);
+  gap: 14px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border, #eef1f6);
+}
+.admin-setting-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-setting-row code {
+  font-size: 11px;
+  color: #8a93a3;
+}
+.admin-hint {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: #8a93a3;
+}

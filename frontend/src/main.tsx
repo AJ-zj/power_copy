@@ -4,6 +4,8 @@ import { Badge, Empty, PageHeading, Panel } from './components/ui'
 import { routeLabel, WorkbenchLayout } from './layouts/WorkbenchLayout'
 import Overview from './pages/Overview'
 import { Observability, Playground, ToolsPage } from './pages/Runtime'
+import AdminConsole from './pages/content/AdminConsole'
+import ContentLibrary from './pages/content/ContentLibrary'
 import DataCenter from './pages/data/DataCenter'
 import type { DataView } from './pages/data/models'
 import type { TaskResult } from './types/workbench'
@@ -34,6 +36,8 @@ function App() {
   else if (route === '/playground') page = <Playground result={result} setResult={setResult} />
   else if (route === '/tools') page = <ToolsPage />
   else if (route === '/observability') page = <Observability result={result} />
+  else if (route === '/content/library') page = <ContentLibrary />
+  else if (route === '/admin/console') page = <AdminConsole />
   else if (label && route.startsWith('/data/')) page = <DataCenter view={route.slice(6) as DataView} />
   else if (label && route.startsWith('/roadmap/')) page = <>
     <PageHeading title={label}><Badge>后续研发</Badge></PageHeading>

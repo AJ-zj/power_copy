@@ -83,31 +83,31 @@ def build_articles_router(storage_dir: Path) -> APIRouter:
         if status and status not in {s.value for s in ArticleStatus}:
             raise HTTPException(400, f"未知状态：{status}")
         rows = ledger.list_articles(status=status, keyword=keyword, limit=limit)
-        return {"articles": rows, "count": len(rows)}
+        return {"data": {"articles": rows, "count": len(rows)}}
 
     @router.get("/stats")
     def article_stats():
-        return ledger.stats()
+        return {"data": ledger.stats()}
 
     @router.get("/{article_id}")
     def get_article(article_id: str):
         article = ledger.get_article(article_id)
         if not article:
             raise HTTPException(404, f"文章不存在：{article_id}")
-        return article
+        return {"data": article}
 
     @router.get("/{article_id}/versions")
     def list_versions(article_id: str):
         if not ledger.get_article(article_id):
             raise HTTPException(404, f"文章不存在：{article_id}")
-        return {"versions": ledger.list_versions(article_id)}
+        return {"data": {"versions": ledger.list_versions(article_id)}}
 
     @router.get("/{article_id}/versions/{version_id}")
     def get_version(article_id: str, version_id: str):
         version = ledger.get_version(version_id)
         if not version or version["article_id"] != article_id:
             raise HTTPException(404, "版本不存在")
-        return version
+        return {"data": version}
 
     @router.post("/{article_id}/review")
     def review_article(article_id: str, payload: ReviewRequest):
@@ -127,7 +127,7 @@ def build_articles_router(storage_dir: Path) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"ok": True, "action": payload.action}
+        return {"data": {"ok": True, "action": payload.action}}
 
     @router.get("/{article_id}/export")
     def export_speech(
@@ -135,9 +135,9 @@ def build_articles_router(storage_dir: Path) -> APIRouter:
         chars_per_second: float = Query(default=4.0, ge=1.0, le=8.0),
     ):
         try:
-            return ledger.export_speech(
+            return {"data": ledger.export_speech(
                 article_id, chars_per_second=chars_per_second
-            )
+            )}
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         except PermissionError as exc:
@@ -155,7 +155,7 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
 
     @router.get("/sources")
     def list_sources():
-        return {"sources": admin.list_sources()}
+        return {"data": {"sources": admin.list_sources()}}
 
     @router.post("/sources")
     def add_source(payload: SourceUpsertRequest):
@@ -163,14 +163,14 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
             admin.add_source(**payload.model_dump())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        return {"ok": True}
+        return {"data": {"ok": True}}
 
     @router.get("/sources/{source_key}/{target_key}")
     def get_source(source_key: str, target_key: str):
         row = admin.get_source(source_key, target_key)
         if not row:
             raise HTTPException(404, "采集源不存在")
-        return row
+        return {"data": row}
 
     @router.post("/sources/{source_key}/{target_key}/confirm")
     def confirm_source(source_key: str, target_key: str, payload: ConfirmRequest):
@@ -186,7 +186,7 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
         ok = admin.set_source_enabled(source_key, target_key, enabled)
         if not ok:
             raise HTTPException(404, "采集源不存在")
-        return {"ok": True, "enabled": enabled}
+        return {"data": {"ok": True, "enabled": enabled}}
 
     @router.delete("/sources/{source_key}/{target_key}")
     def delete_source(source_key: str, target_key: str):
@@ -198,13 +198,13 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
     @router.post("/sources/import-builtin")
     def import_builtin():
         count = admin.import_from_builtin_sources()
-        return {"ok": True, "imported": count}
+        return {"data": {"ok": True, "imported": count}}
 
     # ---- 配置 ----
 
     @router.get("/settings")
     def all_settings(category: str | None = Query(default=None)):
-        return {"settings": admin.all_settings(category=category)}
+        return {"data": {"settings": admin.all_settings(category=category)}}
 
     @router.put("/settings/{key}")
     def update_setting(key: str, payload: SettingUpdateRequest):
@@ -212,7 +212,7 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
             admin.set_setting(key, payload.value)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return {"ok": True, "key": key, "value": payload.value}
+        return {"data": {"ok": True, "key": key, "value": payload.value}}
 
     # ---- 报表 ----
 
@@ -230,7 +230,7 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
         schedule = load_schedule(
             schedule_path if schedule_path.is_file() else None
         )
-        return schedule_to_dict(schedule)
+        return {"data": schedule_to_dict(schedule)}
 
     return router
 
