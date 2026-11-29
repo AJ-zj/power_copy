@@ -1,0 +1,42 @@
+{
+  "version": "evalset-v1",
+  "default_criteria": {
+    "must_not_abort": true,
+    "min_citation_pass_rate": 0.9,
+    "min_evidence_count": 3,
+    "expect_keywords_all": true,
+    "max_duration_ms": 600000
+  },
+  "cases": [
+    {
+      "id": "green-power-01",
+      "topic": "工商业用电企业参与绿电交易有什么好处？需要注意什么？",
+      "target_audience": "工商业用电企业",
+      "region": "",
+      "purpose": "帮助工商业企业理解绿电交易的价值与参与注意事项",
+      "expect_keywords": ["绿证", "环境价值", "结算"],
+      "expect_min_chars": 600,
+      "note": "绿电交易主题，必须覆盖绿证与环境价值"
+    },
+    {
+      "id": "market-entry-01",
+      "topic": "工商业企业进入电力市场前，需要完成哪些注册与准备？",
+      "target_audience": "工商业用电企业",
+      "region": "",
+      "purpose": "面向新入市企业，说明注册流程与基本条件",
+      "expect_keywords": ["注册", "经营主体", "电力交易机构"],
+      "expect_min_chars": 500,
+      "note": "市场注册主题"
+    },
+    {
+      "id": "ancillary-01",
+      "topic": "工商业企业参与电力辅助服务市场，需要了解哪些基本规则？",
+      "target_audience": "工商业用电企业",
+      "region": "",
+      "purpose": "科普辅助服务市场的参与主体与费用分摊",
+      "expect_keywords": ["辅助服务", "有偿", "结算"],
+      "expect_min_chars": 500,
+      "note": "辅助服务主题"
+    }
+  ]
+}
