@@ -18,6 +18,20 @@ interface QualityData {
                   citations_ok: number; points_total: number; aborted: number }>;
 }
 interface CacheData { entries: number; total_hits: number; note: string }
+interface VersionRow {
+  config_hash: string; prompt_versions: string; runs: number;
+  aborted: number; citation_rate: number | null; avg_duration: number | null;
+  avg_tokens: number | null; first_seen: string; last_seen: string;
+}
+interface CompareData {
+  a: { config_hash: string; runs: number; citation_pass_rate: number | null;
+       avg_duration_ms: number | null; avg_tokens: number | null };
+  b: { config_hash: string; runs: number; citation_pass_rate: number | null;
+       avg_duration_ms: number | null; avg_tokens: number | null };
+  delta: { citation_pass_rate: number | null; avg_duration_ms: number | null;
+           avg_tokens: number | null; avg_evidence: number | null };
+  note: string;
+}
 
 const FREQ_LABEL: Record<string, string> = {
   daily: '每天', weekly: '每周', manual: '手动',
@@ -27,11 +41,15 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 export default function AdminConsole() {
-  const [tab, setTab] = useState<'sources' | 'settings' | 'health'>('sources')
+  const [tab, setTab] = useState<'sources' | 'settings' | 'health' | 'versions'>('sources')
   const [sources, setSources] = useState<SourceRow[] | null>(null)
   const [settings, setSettings] = useState<SettingRow[] | null>(null)
   const [quality, setQuality] = useState<QualityData | null>(null)
   const [cache, setCache] = useState<CacheData | null>(null)
+  const [versions, setVersions] = useState<VersionRow[] | null>(null)
+  const [cmpA, setCmpA] = useState('')
+  const [cmpB, setCmpB] = useState('')
+  const [compare, setCompare] = useState<CompareData | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
@@ -83,11 +101,36 @@ export default function AdminConsole() {
     } catch (e) { setError((e as Error).message) }
   }, [])
 
+  const loadVersions = useCallback(async () => {
+    setError('')
+    try {
+      const data = await get<VersionRow[]>('/content/quality/versions')
+      setVersions(data)
+      // 默认选前两个版本做对比
+      if (data.length >= 2) {
+        setCmpA(data[1].config_hash)
+        setCmpB(data[0].config_hash)
+      } else if (data.length === 1) {
+        setCmpA(data[0].config_hash)
+        setCmpB(data[0].config_hash)
+      }
+    } catch (e) { setError((e as Error).message) }
+  }, [])
+
+  const doCompare = () => runAction(async () => {
+    if (!cmpA || !cmpB) return
+    const data = await get<CompareData>(
+      `/content/quality/compare?a=${encodeURIComponent(cmpA)}&b=${encodeURIComponent(cmpB)}`
+    )
+    setCompare(data)
+  })
+
   useEffect(() => {
     if (tab === 'sources') void loadSources()
     else if (tab === 'settings') void loadSettings()
-    else void loadHealth()
-  }, [tab, loadSources, loadSettings, loadHealth])
+    else if (tab === 'health') void loadHealth()
+    else void loadVersions()
+  }, [tab, loadSources, loadSettings, loadHealth, loadVersions])
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -197,6 +240,8 @@ export default function AdminConsole() {
         onClick={() => setTab('settings')}>模型与生成配置</button>
       <button className={`admin-tab ${tab === 'health' ? 'is-active' : ''}`}
         onClick={() => setTab('health')}>运行状况</button>
+      <button className={`admin-tab ${tab === 'versions' ? 'is-active' : ''}`}
+        onClick={() => setTab('versions')}>版本对比</button>
     </div>
 
     {error && <ErrorState message={error} retry={tab === 'sources' ? loadSources : loadSettings} />}
@@ -367,6 +412,91 @@ export default function AdminConsole() {
             </Panel>
           </div>
         )
+    )}
+
+    {tab === 'versions' && (
+      !versions
+        ? <Loading />
+        : versions.length === 0
+          ? <Empty title="还没有版本数据" description="生成几篇文案后，这里会按版本自动分组。" />
+          : (
+            <div className="admin-health">
+              <Panel>
+                <h3>版本列表（线上生成，按配置自动分组）</h3>
+                <table className="admin-table">
+                  <thead><tr>
+                    <th>版本哈希</th><th>次数</th><th>引用通过率</th>
+                    <th>平均耗时</th><th>首次/最近</th>
+                  </tr></thead>
+                  <tbody>
+                    {versions.map(v => (
+                      <tr key={v.config_hash}>
+                        <td><code>{v.config_hash}</code></td>
+                        <td>{v.runs}</td>
+                        <td>{v.citation_rate === null ? '—' : `${(v.citation_rate * 100).toFixed(0)}%`}</td>
+                        <td>{v.avg_duration === null ? '—' : `${(v.avg_duration / 1000).toFixed(0)}s`}</td>
+                        <td className="admin-note">{v.first_seen?.slice(5, 16)} / {v.last_seen?.slice(5, 16)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </Panel>
+
+              <Panel>
+                <h3>对比两个版本</h3>
+                <p className="admin-hint">
+                  选择两个版本哈希，看 B 相对 A 的指标差异。耗时/token 的负值才代表更好。
+                </p>
+                <div className="admin-compare-form">
+                  <label>A（旧版）
+                    <select className="input" value={cmpA} onChange={e => setCmpA(e.target.value)}>
+                      {versions.map(v => <option key={v.config_hash} value={v.config_hash}>{v.config_hash}</option>)}
+                    </select>
+                  </label>
+                  <label>B（新版）
+                    <select className="input" value={cmpB} onChange={e => setCmpB(e.target.value)}>
+                      {versions.map(v => <option key={v.config_hash} value={v.config_hash}>{v.config_hash}</option>)}
+                    </select>
+                  </label>
+                  <button className="button button--primary" disabled={busy} onClick={() => void doCompare()}>
+                    对比
+                  </button>
+                </div>
+                {compare && (
+                  <div className="admin-compare-result">
+                    <table className="admin-table">
+                      <thead><tr>
+                        <th>指标</th><th>A（旧）</th><th>B（新）</th><th>差异 B-A</th>
+                      </tr></thead>
+                      <tbody>
+                        <tr>
+                          <td>引用通过率</td>
+                          <td>{compare.a.citation_pass_rate === null ? '—' : `${(compare.a.citation_pass_rate * 100).toFixed(0)}%`}</td>
+                          <td>{compare.b.citation_pass_rate === null ? '—' : `${(compare.b.citation_pass_rate * 100).toFixed(0)}%`}</td>
+                          <td>{compare.delta.citation_pass_rate === null ? '—' :
+                            `${(compare.delta.citation_pass_rate * 100).toFixed(1)}pp`}</td>
+                        </tr>
+                        <tr>
+                          <td>平均耗时</td>
+                          <td>{compare.a.avg_duration_ms === null ? '—' : `${(compare.a.avg_duration_ms / 1000).toFixed(0)}s`}</td>
+                          <td>{compare.b.avg_duration_ms === null ? '—' : `${(compare.b.avg_duration_ms / 1000).toFixed(0)}s`}</td>
+                          <td>{compare.delta.avg_duration_ms === null ? '—' :
+                            `${(compare.delta.avg_duration_ms / 1000).toFixed(1)}s`}</td>
+                        </tr>
+                        <tr>
+                          <td>平均 token</td>
+                          <td>{compare.a.avg_tokens ?? '—'}</td>
+                          <td>{compare.b.avg_tokens ?? '—'}</td>
+                          <td>{compare.delta.avg_tokens ?? '—'}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="admin-hint">{compare.note}</p>
+                  </div>
+                )}
+              </Panel>
+            </div>
+          )
     )}
   </>
 }

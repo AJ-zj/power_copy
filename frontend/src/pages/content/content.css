@@ -195,6 +195,22 @@
 }
 .admin-form-wide { grid-column: 1 / -1; }
 
+.admin-compare-form {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 14px 0;
+  flex-wrap: wrap;
+}
+.admin-compare-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  min-width: 180px;
+}
+.admin-compare-result { margin-top: 16px; }
+
 .admin-health { display: flex; flex-direction: column; gap: 16px; }
 .admin-health h3 { margin: 0 0 14px; font-size: 15px; }
 .admin-metrics {
