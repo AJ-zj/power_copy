@@ -14,8 +14,13 @@
       "target_audience": "工商业用电企业",
       "region": "",
       "purpose": "帮助工商业企业理解绿电交易的价值与参与注意事项",
-      "expect_keywords": ["绿证", "环境价值", "结算"],
+      "expect_keywords": [
+        "绿证",
+        "环境价值",
+        "结算"
+      ],
       "expect_min_chars": 600,
+      "criteria": null,
       "note": "绿电交易主题，必须覆盖绿证与环境价值"
     },
     {
@@ -24,8 +29,13 @@
       "target_audience": "工商业用电企业",
       "region": "",
       "purpose": "面向新入市企业，说明注册流程与基本条件",
-      "expect_keywords": ["注册", "经营主体", "电力交易机构"],
+      "expect_keywords": [
+        "注册",
+        "经营主体",
+        "电力交易机构"
+      ],
       "expect_min_chars": 500,
+      "criteria": null,
       "note": "市场注册主题"
     },
     {
@@ -34,8 +44,13 @@
       "target_audience": "工商业用电企业",
       "region": "",
       "purpose": "科普辅助服务市场的参与主体与费用分摊",
-      "expect_keywords": ["辅助服务", "有偿", "结算"],
+      "expect_keywords": [
+        "辅助服务",
+        "有偿",
+        "结算"
+      ],
       "expect_min_chars": 500,
+      "criteria": null,
       "note": "辅助服务主题"
     },
     {
@@ -44,8 +59,13 @@
       "target_audience": "发电企业",
       "region": "",
       "purpose": "科普煤电容量电费考核的范围、申报要求与考核规则",
-      "expect_keywords": ["容量电费", "最大出力", "考核"],
+      "expect_keywords": [
+        "容量电费",
+        "最大出力",
+        "考核"
+      ],
       "expect_min_chars": 500,
+      "criteria": null,
       "note": "容量电费主题；关键词均摘自《关于监管辖区煤电容量电费考核有关事项的通知》原文"
     },
     {
@@ -54,8 +74,13 @@
       "target_audience": "经营主体",
       "region": "",
       "purpose": "科普安徽调频辅助服务市场的准入、申报与结算规则",
-      "expect_keywords": ["调频", "辅助服务", "经营主体"],
+      "expect_keywords": [
+        "调频",
+        "辅助服务",
+        "经营主体"
+      ],
       "expect_min_chars": 500,
+      "criteria": null,
       "note": "调频主题；关键词均摘自《安徽电力调频辅助服务市场实施细则》原文"
     },
     {
@@ -68,7 +93,7 @@
       "expect_min_chars": 0,
       "criteria": {
         "must_not_abort": false,
-        "min_citation_pass_rate": 0,
+        "min_citation_pass_rate": 0.0,
         "min_evidence_count": 0,
         "expect_keywords_all": false,
         "max_duration_ms": 600000

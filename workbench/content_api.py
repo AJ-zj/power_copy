@@ -294,6 +294,42 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
             raise HTTPException(404, str(exc)) from exc
         return {"data": {"ok": True, "key": key, "value": payload.value}}
 
+    # ---- 评测集（ADR-014）：前端表单直接维护，无需改代码 ----
+
+    @router.get("/eval-set")
+    def get_eval_set():
+        """读取当前评测集配置。"""
+        from powercopy.eval.evalset import load_eval_set
+
+        path = project_root / "config" / "eval_set.json"
+        if not path.is_file():
+            raise HTTPException(404, "评测集文件不存在")
+        try:
+            evalset = load_eval_set(path)
+        except Exception as exc:
+            raise HTTPException(400, f"评测集格式错误：{exc}") from exc
+        return {"data": evalset.model_dump()}
+
+    @router.put("/eval-set")
+    def save_eval_set(payload: dict):
+        """保存评测集配置。用 Pydantic 校验后再落盘，防止写坏文件。"""
+        import json
+
+        from powercopy.eval.evalset import EvalSet
+
+        try:
+            evalset = EvalSet.model_validate(payload)
+        except Exception as exc:
+            raise HTTPException(400, f"评测集格式错误：{exc}") from exc
+
+        path = project_root / "config" / "eval_set.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(evalset.model_dump(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return {"data": {"ok": True, "cases": len(evalset.cases)}}
+
     # ---- 报表 ----
 
     @router.get("/reports/cost")

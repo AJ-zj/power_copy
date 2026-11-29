@@ -32,6 +32,29 @@ interface CompareData {
            avg_tokens: number | null; avg_evidence: number | null };
   note: string;
 }
+interface EvalCriteria {
+  must_not_abort: boolean; min_citation_pass_rate: number;
+  min_evidence_count: number; expect_keywords_all: boolean;
+  max_duration_ms: number;
+}
+interface EvalCase {
+  id: string; topic: string; target_audience: string; region: string;
+  purpose: string; expect_keywords: string[]; expect_min_chars: number;
+  criteria: EvalCriteria | null; note: string;
+}
+interface EvalSetData {
+  version: string; default_criteria: EvalCriteria; cases: EvalCase[];
+}
+
+const DEFAULT_CRITERIA: EvalCriteria = {
+  must_not_abort: true, min_citation_pass_rate: 0.9,
+  min_evidence_count: 3, expect_keywords_all: true, max_duration_ms: 600000,
+}
+const emptyCase = (): EvalCase => ({
+  id: '', topic: '', target_audience: '工商业用电企业', region: '',
+  purpose: '政策科普', expect_keywords: [], expect_min_chars: 500,
+  criteria: null, note: '',
+})
 
 const FREQ_LABEL: Record<string, string> = {
   daily: '每天', weekly: '每周', manual: '手动',
@@ -41,7 +64,7 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 export default function AdminConsole() {
-  const [tab, setTab] = useState<'sources' | 'settings' | 'health' | 'versions'>('sources')
+  const [tab, setTab] = useState<'sources' | 'settings' | 'health' | 'versions' | 'evalset'>('sources')
   const [sources, setSources] = useState<SourceRow[] | null>(null)
   const [settings, setSettings] = useState<SettingRow[] | null>(null)
   const [quality, setQuality] = useState<QualityData | null>(null)
@@ -50,6 +73,9 @@ export default function AdminConsole() {
   const [cmpA, setCmpA] = useState('')
   const [cmpB, setCmpB] = useState('')
   const [compare, setCompare] = useState<CompareData | null>(null)
+  const [evalset, setEvalset] = useState<EvalSetData | null>(null)
+  const [editingCase, setEditingCase] = useState<EvalCase | null>(null)
+  const [caseIndex, setCaseIndex] = useState<number>(-1)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState('')
@@ -125,12 +151,48 @@ export default function AdminConsole() {
     setCompare(data)
   })
 
+  const loadEvalset = useCallback(async () => {
+    setError('')
+    try {
+      const data = await get<EvalSetData>('/admin/eval-set')
+      setEvalset(data)
+    } catch (e) { setError((e as Error).message) }
+  }, [])
+
+  const saveEvalset = (next: EvalSetData) => runAction(async () => {
+    await put('/admin/eval-set', next)
+    setEvalset(next)
+    setSaved('评测集')
+    setTimeout(() => setSaved(''), 2000)
+  })
+
+  const upsertCase = () => {
+    if (!evalset || !editingCase) return
+    const cases = [...evalset.cases]
+    if (caseIndex >= 0) cases[caseIndex] = editingCase
+    else cases.push(editingCase)
+    saveEvalset({ ...evalset, cases })
+    setEditingCase(null)
+    setCaseIndex(-1)
+  }
+
+  const removeCase = (idx: number) => {
+    if (!evalset) return
+    saveEvalset({ ...evalset, cases: evalset.cases.filter((_, i) => i !== idx) })
+  }
+
+  const updateCriteria = (key: keyof EvalCriteria, value: number | boolean) => {
+    if (!evalset) return
+    saveEvalset({ ...evalset, default_criteria: { ...evalset.default_criteria, [key]: value } })
+  }
+
   useEffect(() => {
     if (tab === 'sources') void loadSources()
     else if (tab === 'settings') void loadSettings()
     else if (tab === 'health') void loadHealth()
-    else void loadVersions()
-  }, [tab, loadSources, loadSettings, loadHealth, loadVersions])
+    else if (tab === 'versions') void loadVersions()
+    else void loadEvalset()
+  }, [tab, loadSources, loadSettings, loadHealth, loadVersions, loadEvalset])
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setBusy(true)
@@ -242,6 +304,8 @@ export default function AdminConsole() {
         onClick={() => setTab('health')}>运行状况</button>
       <button className={`admin-tab ${tab === 'versions' ? 'is-active' : ''}`}
         onClick={() => setTab('versions')}>版本对比</button>
+      <button className={`admin-tab ${tab === 'evalset' ? 'is-active' : ''}`}
+        onClick={() => setTab('evalset')}>评测集</button>
     </div>
 
     {error && <ErrorState message={error} retry={tab === 'sources' ? loadSources : loadSettings} />}
@@ -497,6 +561,139 @@ export default function AdminConsole() {
               </Panel>
             </div>
           )
+    )}
+
+    {tab === 'evalset' && (
+      !evalset
+        ? <Loading />
+        : (
+          <div className="admin-health">
+            <Panel>
+              <h3>全局成功标准</h3>
+              <p className="admin-hint">所有测试用例默认用这套标准；单个用例可另设覆盖。</p>
+              <div className="admin-form-grid">
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={evalset.default_criteria.must_not_abort}
+                    onChange={e => updateCriteria('must_not_abort', e.target.checked)} />
+                  不能因证据不足中止
+                </label>
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={evalset.default_criteria.expect_keywords_all}
+                    onChange={e => updateCriteria('expect_keywords_all', e.target.checked)} />
+                  关键词必须全部命中
+                </label>
+                <label>引用通过率下限
+                  <input className="input" type="number" step="0.1" min="0" max="1"
+                    value={evalset.default_criteria.min_citation_pass_rate}
+                    onBlur={e => updateCriteria('min_citation_pass_rate', Number(e.target.value))} />
+                </label>
+                <label>最少证据数
+                  <input className="input" type="number" min="0"
+                    value={evalset.default_criteria.min_evidence_count}
+                    onBlur={e => updateCriteria('min_evidence_count', Number(e.target.value))} />
+                </label>
+                <label>最长耗时（毫秒）
+                  <input className="input" type="number" min="0"
+                    value={evalset.default_criteria.max_duration_ms}
+                    onBlur={e => updateCriteria('max_duration_ms', Number(e.target.value))} />
+                </label>
+              </div>
+            </Panel>
+
+            <Panel>
+              <div className="admin-panel-head">
+                <h3>测试用例（{evalset.cases.length}）</h3>
+                <button className="button button--primary" disabled={busy}
+                  onClick={() => { setEditingCase(emptyCase()); setCaseIndex(-1) }}>
+                  + 添加用例
+                </button>
+              </div>
+              <table className="admin-table">
+                <thead><tr>
+                  <th>ID</th><th>主题</th><th>关键词</th><th>标准</th><th>操作</th>
+                </tr></thead>
+                <tbody>
+                  {evalset.cases.map((c, i) => (
+                    <tr key={c.id}>
+                      <td><code>{c.id}</code></td>
+                      <td>{c.topic.slice(0, 40)}</td>
+                      <td className="admin-note">{c.expect_keywords.join('、') || '(无)'}</td>
+                      <td>{c.criteria ? '自定义' : '默认'}</td>
+                      <td>
+                        <button className="button" disabled={busy}
+                          onClick={() => { setEditingCase({ ...c }); setCaseIndex(i) }}>编辑</button>
+                        <button className="button" disabled={busy}
+                          onClick={() => removeCase(i)}>删除</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Panel>
+
+            {editingCase && (
+              <Panel>
+                <h3>{caseIndex >= 0 ? '编辑用例' : '新增用例'}</h3>
+                <div className="admin-form-grid">
+                  <label>用例 ID<input className="input" value={editingCase.id}
+                    placeholder="如 green-power-02"
+                    onChange={e => setEditingCase({ ...editingCase, id: e.target.value })} /></label>
+                  <label>主题<input className="input" value={editingCase.topic}
+                    placeholder="要问的问题"
+                    onChange={e => setEditingCase({ ...editingCase, topic: e.target.value })} /></label>
+                  <label>目标读者<input className="input" value={editingCase.target_audience}
+                    onChange={e => setEditingCase({ ...editingCase, target_audience: e.target.value })} /></label>
+                  <label>地区<input className="input" value={editingCase.region}
+                    placeholder="留空=不限"
+                    onChange={e => setEditingCase({ ...editingCase, region: e.target.value })} /></label>
+                  <label className="admin-form-wide">创作目的<input className="input"
+                    value={editingCase.purpose}
+                    onChange={e => setEditingCase({ ...editingCase, purpose: e.target.value })} /></label>
+                  <label className="admin-form-wide">期望关键词（逗号分隔）
+                    <input className="input" value={editingCase.expect_keywords.join(',')}
+                      placeholder="绿证,环境价值,结算"
+                      onChange={e => setEditingCase({ ...editingCase,
+                        expect_keywords: e.target.value.split(/[,，]/).map(s => s.trim()).filter(Boolean) })} /></label>
+                  <label>最少字数<input className="input" type="number" min="0"
+                    value={editingCase.expect_min_chars}
+                    onChange={e => setEditingCase({ ...editingCase, expect_min_chars: Number(e.target.value) })} /></label>
+                  <label>说明<input className="input" value={editingCase.note}
+                    onChange={e => setEditingCase({ ...editingCase, note: e.target.value })} /></label>
+                </div>
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={!!editingCase.criteria}
+                    onChange={e => setEditingCase({ ...editingCase,
+                      criteria: e.target.checked ? { ...evalset.default_criteria } : null })} />
+                  为此用例自定义成功标准
+                </label>
+                {editingCase.criteria && (
+                  <div className="admin-form-grid">
+                    <label className="checkbox-row">
+                      <input type="checkbox" checked={editingCase.criteria.must_not_abort}
+                        onChange={e => setEditingCase({ ...editingCase,
+                          criteria: { ...editingCase.criteria!, must_not_abort: e.target.checked } })} />
+                      不能中止
+                    </label>
+                    <label>引用通过率下限<input className="input" type="number" step="0.1" min="0" max="1"
+                      value={editingCase.criteria.min_citation_pass_rate}
+                      onChange={e => setEditingCase({ ...editingCase,
+                        criteria: { ...editingCase.criteria!, min_citation_pass_rate: Number(e.target.value) } })} /></label>
+                    <label>最少证据数<input className="input" type="number" min="0"
+                      value={editingCase.criteria.min_evidence_count}
+                      onChange={e => setEditingCase({ ...editingCase,
+                        criteria: { ...editingCase.criteria!, min_evidence_count: Number(e.target.value) } })} /></label>
+                  </div>
+                )}
+                <div className="admin-form-actions">
+                  <button className="button button--primary" disabled={busy || !editingCase.id || !editingCase.topic}
+                    onClick={upsertCase}>保存用例</button>
+                  <button className="button" disabled={busy}
+                    onClick={() => { setEditingCase(null); setCaseIndex(-1) }}>取消</button>
+                </div>
+              </Panel>
+            )}
+          </div>
+        )
     )}
   </>
 }
