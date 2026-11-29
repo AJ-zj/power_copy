@@ -1,0 +1,238 @@
+"""文案库与管理后台 API。
+
+路由分组
+--------
+- `/api/articles/...`   用户前端（文案库）：列表、详情、版本、审核、导出
+- `/api/admin/...`      管理后台：采集源 CRUD、配置读写、运行报表
+
+权限边界
+--------
+Admin 路由仅绑定本机回环访问（由 main.py 的 TrustedHost 与部署方式保证），
+且不暴露任何密钥。文案审核写操作在此版本不鉴权（单机内网工具）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from powercopy.cost.store import CostStore
+from powercopy.data.scheduling import (
+    Frequency,
+    load_schedule,
+    schedule_to_dict,
+)
+from powercopy.ledger import AdminConfig, ArticleStatus, ContentLedger
+
+REVIEW_ACTIONS = (
+    ArticleStatus.APPROVED.value,
+    ArticleStatus.REJECTED.value,
+    ArticleStatus.NEEDS_EVIDENCE.value,
+)
+
+
+class ReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(min_length=3, max_length=20)
+    reviewer: str = Field(default="", max_length=60)
+    comment: str = Field(default="", max_length=1000)
+    version_id: str = Field(default="", max_length=64)
+
+
+class SourceUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_key: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=120)
+    allowed_host: str = Field(min_length=3, max_length=120)
+    target_key: str = Field(min_length=1, max_length=60)
+    url: str = Field(min_length=8, max_length=500)
+    content_kind: str = Field(default="policy")
+    frequency: str = Field(default="weekly")
+    enabled: bool = True
+    confirmed: bool = False
+    confirmed_note: str = Field(default="", max_length=300)
+    note: str = Field(default="", max_length=300)
+
+
+class ConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(default="", max_length=300)
+
+
+class SettingUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(min_length=1, max_length=200)
+
+
+def build_articles_router(storage_dir: Path) -> APIRouter:
+    ledger = ContentLedger(storage_dir / "content.db")
+    router = APIRouter(prefix="/articles", tags=["articles"])
+
+    @router.get("")
+    def list_articles(
+        status: str | None = Query(default=None),
+        keyword: str | None = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        if status and status not in {s.value for s in ArticleStatus}:
+            raise HTTPException(400, f"未知状态：{status}")
+        rows = ledger.list_articles(status=status, keyword=keyword, limit=limit)
+        return {"articles": rows, "count": len(rows)}
+
+    @router.get("/stats")
+    def article_stats():
+        return ledger.stats()
+
+    @router.get("/{article_id}")
+    def get_article(article_id: str):
+        article = ledger.get_article(article_id)
+        if not article:
+            raise HTTPException(404, f"文章不存在：{article_id}")
+        return article
+
+    @router.get("/{article_id}/versions")
+    def list_versions(article_id: str):
+        if not ledger.get_article(article_id):
+            raise HTTPException(404, f"文章不存在：{article_id}")
+        return {"versions": ledger.list_versions(article_id)}
+
+    @router.get("/{article_id}/versions/{version_id}")
+    def get_version(article_id: str, version_id: str):
+        version = ledger.get_version(version_id)
+        if not version or version["article_id"] != article_id:
+            raise HTTPException(404, "版本不存在")
+        return version
+
+    @router.post("/{article_id}/review")
+    def review_article(article_id: str, payload: ReviewRequest):
+        if payload.action not in REVIEW_ACTIONS:
+            raise HTTPException(
+                400, f"非法审核动作，允许：{', '.join(REVIEW_ACTIONS)}"
+            )
+        try:
+            ledger.review(
+                article_id,
+                action=payload.action,
+                reviewer=payload.reviewer,
+                comment=payload.comment,
+                version_id=payload.version_id or None,
+            )
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "action": payload.action}
+
+    @router.get("/{article_id}/export")
+    def export_speech(
+        article_id: str,
+        chars_per_second: float = Query(default=4.0, ge=1.0, le=8.0),
+    ):
+        try:
+            return ledger.export_speech(
+                article_id, chars_per_second=chars_per_second
+            )
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+
+    return router
+
+
+def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
+    admin = AdminConfig(storage_dir / "admin.db")
+    cost = CostStore(storage_dir / "cost" / "cost.db")
+    router = APIRouter(prefix="/admin", tags=["admin"])
+
+    # ---- 采集源 ----
+
+    @router.get("/sources")
+    def list_sources():
+        return {"sources": admin.list_sources()}
+
+    @router.post("/sources")
+    def add_source(payload: SourceUpsertRequest):
+        try:
+            admin.add_source(**payload.model_dump())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True}
+
+    @router.get("/sources/{source_key}/{target_key}")
+    def get_source(source_key: str, target_key: str):
+        row = admin.get_source(source_key, target_key)
+        if not row:
+            raise HTTPException(404, "采集源不存在")
+        return row
+
+    @router.post("/sources/{source_key}/{target_key}/confirm")
+    def confirm_source(source_key: str, target_key: str, payload: ConfirmRequest):
+        ok = admin.confirm_source(source_key, target_key, note=payload.note)
+        if not ok:
+            raise HTTPException(404, "采集源不存在")
+        return {"ok": True}
+
+    @router.post("/sources/{source_key}/{target_key}/toggle")
+    def toggle_source(
+        source_key: str, target_key: str, enabled: bool = Query(...)
+    ):
+        ok = admin.set_source_enabled(source_key, target_key, enabled)
+        if not ok:
+            raise HTTPException(404, "采集源不存在")
+        return {"ok": True, "enabled": enabled}
+
+    @router.delete("/sources/{source_key}/{target_key}")
+    def delete_source(source_key: str, target_key: str):
+        ok = admin.delete_source(source_key, target_key)
+        if not ok:
+            raise HTTPException(404, "采集源不存在")
+        return {"ok": True}
+
+    @router.post("/sources/import-builtin")
+    def import_builtin():
+        count = admin.import_from_builtin_sources()
+        return {"ok": True, "imported": count}
+
+    # ---- 配置 ----
+
+    @router.get("/settings")
+    def all_settings(category: str | None = Query(default=None)):
+        return {"settings": admin.all_settings(category=category)}
+
+    @router.put("/settings/{key}")
+    def update_setting(key: str, payload: SettingUpdateRequest):
+        try:
+            admin.set_setting(key, payload.value)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"ok": True, "key": key, "value": payload.value}
+
+    # ---- 报表 ----
+
+    @router.get("/reports/cost")
+    def cost_report(day: str | None = Query(default=None)):
+        try:
+            snapshot = cost.to_dict_stats(day)
+        except AttributeError:
+            snapshot = {}
+        return snapshot or {"note": "当日无记录"}
+
+    @router.get("/reports/schedule")
+    def schedule_report():
+        schedule_path = project_root / "config" / "ingest_schedule.json"
+        schedule = load_schedule(
+            schedule_path if schedule_path.is_file() else None
+        )
+        return schedule_to_dict(schedule)
+
+    return router
+
+
+__all__ = ["build_admin_router", "build_articles_router"]
