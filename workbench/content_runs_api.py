@@ -12,12 +12,12 @@ from pathlib import Path
 from types import ModuleType
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from powercopy.copywriting.contracts import GenerationMode, Platform
 from powercopy.core.llm import LLMClient
-from powercopy.ledger import ContentLedger
+from powercopy.ledger import ContentLedger, QualityLedger
 from powercopy.research.verification import PolicyCorpus
 from powercopy.tools.builtin.policy_tools import build_live_registry
 from workbench.runtime_api import database_path, live_configured
@@ -152,6 +152,7 @@ def _serialize_result(result) -> dict:
 
 def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRouter:
     ledger = ContentLedger(storage_dir / "content.db")
+    quality = QualityLedger(storage_dir / "quality.db")
     router = APIRouter(prefix="/content", tags=["content-studio"])
 
     @router.get("/status")
@@ -169,6 +170,11 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
             "human_confirmation_available": False,
             "release_available": False,
         }}
+
+    @router.get("/quality")
+    def quality_summary(days: int = Query(default=7, ge=1, le=90)):
+        """生成质量指标（最近 N 天）。"""
+        return {"data": quality.summary(days=days)}
 
     @router.post("/runs")
     def run(request: ContentRunRequest):
@@ -222,6 +228,34 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
                     else "自动审核完成"
                 ),
             )
+
+        # ---- 生成质量指标（效果监控最小版）----
+        rs = payload.get("research_statistics") or {}
+        ds = payload.get("draft_statistics") or {}
+        review_report = payload.get("review_report") or {}
+        timing = payload.get("stage_timings_ms") or {}
+        duration_ms = sum(
+            int(v) for v in timing.values() if isinstance(v, (int, float))
+        )
+        quality.record(
+            request_id=result.task_id,
+            article_id=article_id if body else "",
+            model=payload.get("generation_mode") and draft_payload.get("model_name", ""),
+            mode=payload["generation_mode"],
+            final_status=payload["status"],
+            evidence_count=len(
+                (payload.get("evidence_package") or {}).get("evidence_items", [])
+            ) if isinstance(payload.get("evidence_package"), dict) else 0,
+            claims_total=int(rs.get("claims_total") or 0),
+            claims_verified=int(rs.get("claims_text_verified") or 0),
+            points_total=int(ds.get("key_points_total") or 0),
+            citations_ok=int(ds.get("key_points_bound_to_evidence") or 0),
+            review_status=review_report.get("status", ""),
+            revision_used=bool(payload.get("revision")),
+            aborted=(payload["status"] == "aborted"),
+            duration_ms=duration_ms,
+            total_tokens=usage.get("total_tokens"),
+        )
 
         payload["article_id"] = article_id if body else None
         return {"data": payload}
