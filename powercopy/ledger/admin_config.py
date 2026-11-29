@@ -194,6 +194,26 @@ class AdminConfig:
             )
         return cursor.rowcount > 0
 
+    def record_fetch_status(
+        self, source_key: str, target_key: str, *, status: str, ok: bool
+    ) -> None:
+        """记录最近一次采集探测/执行结果（供管理后台展示）。"""
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE sources SET last_status=?, last_success_at=?, updated_at=? "
+                "WHERE source_key=? AND target_key=?",
+                (
+                    status[:120],
+                    now if ok else None,
+                    now,
+                    source_key,
+                    target_key,
+                ),
+            )
+
     def delete_source(self, source_key: str, target_key: str) -> bool:
         with self._connect() as conn:
             cursor = conn.execute(

@@ -157,6 +157,7 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
     def list_sources():
         return {"data": {"sources": admin.list_sources()}}
 
+
     @router.post("/sources")
     def add_source(payload: SourceUpsertRequest):
         try:
@@ -164,6 +165,51 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"data": {"ok": True}}
+
+    @router.get("/sources/health-check")
+    def health_check():
+        """实测每个渠道当前 HTTP 可达性并回填 last_status。
+
+        这是**实时探测**，不是缓存的采集记录 —— 让管理后台能直接
+        看到哪个渠道现在是好的、哪个已经失效（如 404）。
+        """
+        import ssl
+        import urllib.request
+
+        ctx = ssl.create_default_context()
+        headers = {
+            "User-Agent": "PowerCopyAgent/0.2 (policy fetcher; contact: internal)",
+        }
+        results = []
+        for row in admin.list_sources():
+            url = row["url"]
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+                    code = resp.status
+                    size = len(resp.read(2048))
+                status = f"HTTP {code}"
+                ok = code == 200
+            except Exception as exc:
+                code = getattr(exc, "code", None)
+                status = f"HTTP {code}" if code else type(exc).__name__
+                ok = False
+                size = 0
+            admin.record_fetch_status(
+                row["source_key"], row["target_key"], status=status, ok=ok
+            )
+            results.append(
+                {
+                    "source_key": row["source_key"],
+                    "target_key": row["target_key"],
+                    "url": url,
+                    "http_status": code,
+                    "ok": ok,
+                    "bytes": size,
+                    "status": status,
+                }
+            )
+        return {"data": {"results": results}}
 
     @router.get("/sources/{source_key}/{target_key}")
     def get_source(source_key: str, target_key: str):

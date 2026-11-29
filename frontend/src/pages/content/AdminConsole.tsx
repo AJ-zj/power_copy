@@ -7,7 +7,7 @@ interface SourceRow {
   source_key: string; target_key: string; name: string; allowed_host: string
   url: string; content_kind: string; frequency: string
   enabled: number; confirmed: number; confirmed_note: string
-  last_success_at: string | null; note: string
+  last_status: string; last_success_at: string | null; note: string
 }
 interface SettingRow { key: string; value: string; category: string; label: string }
 
@@ -71,6 +71,17 @@ export default function AdminConsole() {
     await loadSources()
   })
 
+  const [healthChecking, setHealthChecking] = useState(false)
+  const healthCheck = () => runAction(async () => {
+    setHealthChecking(true)
+    try {
+      await get('/admin/sources/health-check')
+      await loadSources()
+    } finally {
+      setHealthChecking(false)
+    }
+  })
+
   const saveSetting = (row: SettingRow, value: string) => runAction(async () => {
     await put(`/admin/settings/${row.key}`, { value })
     setSaved(row.label)
@@ -84,6 +95,9 @@ export default function AdminConsole() {
       title="运行配置"
       description="采集源启停与确认、模型与预算、生成限制。仅本机可访问。"
     >
+      <button className="button" disabled={busy} onClick={() => void healthCheck()}>
+        {healthChecking ? '检测中…' : '检测渠道可达性'}
+      </button>
       <button className="button" disabled={busy} onClick={() => void importBuiltin()}>
         导入内置源
       </button>
@@ -110,7 +124,7 @@ export default function AdminConsole() {
                 <thead>
                   <tr>
                     <th>渠道</th><th>域名</th><th>类型</th><th>频率</th>
-                    <th>确认状态</th><th>启停</th><th>操作</th>
+                    <th>最近探测</th><th>确认状态</th><th>启停</th><th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -123,6 +137,13 @@ export default function AdminConsole() {
                       <td>{row.allowed_host}</td>
                       <td>{KIND_LABEL[row.content_kind] ?? row.content_kind}</td>
                       <td>{FREQ_LABEL[row.frequency] ?? row.frequency}</td>
+                      <td>
+                        {row.last_status ? (
+                          row.last_status.includes('200')
+                            ? <Badge tone="success">{row.last_status}</Badge>
+                            : <Badge tone="error">{row.last_status}</Badge>
+                        ) : <span className="admin-note">未探测</span>}
+                      </td>
                       <td>
                         {row.confirmed
                           ? <Badge tone="success">已确认</Badge>
