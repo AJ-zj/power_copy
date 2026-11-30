@@ -386,8 +386,9 @@ git commit -m "feat(api): 业务评分提交/查询/列表端点，含 config_ha
 
 ```python
 def test_vetoed_review_excluded_from_average(tmp_path):
-    """已在 Task 1 的 test_score_for_hash 覆盖：veto 行不计入 avg。"""
+    """否决行不计入 avg，A 版只有 1 份有效评分，B 版无评分。"""
     from powercopy.ledger.quality_ledger import QualityLedger
+
     led = BusinessReviewLedger(tmp_path / "q.db")
     led.submit("a1", _req(), config_hash="h1")                 # 3.9
     led.submit("a2", _req(veto=True, fact_score=1, evidence_score=1,
@@ -398,10 +399,13 @@ def test_vetoed_review_excluded_from_average(tmp_path):
     assert out["a"]["business_score"] == 3.9
     assert out["a"]["business_review_count"] == 1
     assert out["b"]["business_score"] is None
+    assert out["b"]["business_review_count"] == 0
     assert out["delta"]["business_score"] is None
+
 
 def test_business_score_delta(tmp_path):
     from powercopy.ledger.quality_ledger import QualityLedger
+
     led = BusinessReviewLedger(tmp_path / "q.db")
     led.submit("a1", _req(), config_hash="h1")                       # 3.9
     led.submit("b1", _req(fact_score=5, evidence_score=5,
@@ -409,12 +413,24 @@ def test_business_score_delta(tmp_path):
     q = QualityLedger(tmp_path / "q.db")
     out = q.compare("h1", "h2", reviews=led)
     assert out["delta"]["business_score"] == 1.1
+
+
+def test_compare_without_reviews_keeps_none(tmp_path):
+    """不传 reviews 时行为不变，business_score 为 None（向后兼容）。"""
+    from powercopy.ledger.quality_ledger import QualityLedger
+
+    q = QualityLedger(tmp_path / "q.db")
+    q.record(request_id="r1", config_hash="h1", points_total=10, citations_ok=10)
+    out = q.compare("h1", "h2")
+    assert out["a"]["business_score"] is None
+    assert out["a"]["business_review_count"] == 0
+    assert out["delta"]["business_score"] is None
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `pytest tests/test_business_review.py -q -k 'vetoed or business_score_delta'`
-Expected: FAIL — `TypeError: compare() got an unexpected keyword argument 'reviews'`
+Run: `pytest tests/test_business_review.py -q -k 'vetoed or business_score_delta or without_reviews'`
+Expected: FAIL — `TypeError: compare() got an unexpected keyword argument 'reviews'`（第三条 `without_reviews` 会因 KeyError 失败）
 
 - [ ] **Step 3: 实现**
 
@@ -422,10 +438,12 @@ Expected: FAIL — `TypeError: compare() got an unexpected keyword argument 'rev
 
 `content_runs_api.py` 的 `build_content_runs_router` 里 `quality = QualityLedger(...)` 后加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`，并把 `quality_compare` 改为 `quality.compare(a, b, reviews=reviews)`；顶部 import 加 `BusinessReviewLedger`。
 
+**注意**：`scripts/run_eval.py` 也调 `quality.compare(...)`，但它对比的是评测 tag，业务评分与之无关——保持不传 `reviews`，不要改它。
+
 - [ ] **Step 4: 运行确认通过**
 
 Run: `pytest tests/test_business_review.py tests/test_version_tagging.py -q`
-Expected: 全绿
+Expected: 全绿（11 + 4 条）
 
 - [ ] **Step 5: Commit**
 
