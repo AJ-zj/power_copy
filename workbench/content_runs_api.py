@@ -18,7 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from powercopy.copywriting.contracts import GenerationMode, Platform
 from powercopy.core.llm import LLMClient
-from powercopy.ledger import ContentLedger, KnowledgeCache, QualityLedger
+from powercopy.ledger import (
+    BusinessReviewLedger, ContentLedger, KnowledgeCache, QualityLedger,
+)
 from powercopy.research.verification import PolicyCorpus
 from powercopy.tools.builtin.policy_tools import build_live_registry
 from workbench.runtime_api import database_path, live_configured
@@ -161,6 +163,8 @@ def _serialize_result(result) -> dict:
 def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRouter:
     ledger = ContentLedger(storage_dir / "content.db")
     quality = QualityLedger(storage_dir / "quality.db")
+    # 业务评分与生成质量共享同一 quality.db；各自持独立实例，只读聚合。
+    reviews = BusinessReviewLedger(storage_dir / "quality.db")
     kcache = KnowledgeCache(storage_dir / "knowledge.db")
     router = APIRouter(prefix="/content", tags=["content-studio"])
 
@@ -197,8 +201,8 @@ def build_content_runs_router(project_root: Path, storage_dir: Path) -> APIRoute
 
     @router.get("/quality/compare")
     def quality_compare(a: str = Query(...), b: str = Query(...)):
-        """对比两个 config_hash 的指标（ADR-013）。"""
-        return {"data": quality.compare(a, b)}
+        """对比两个 config_hash 的指标（ADR-013），含业务评分聚合。"""
+        return {"data": quality.compare(a, b, reviews=reviews)}
 
     @router.post("/runs")
     def run(request: ContentRunRequest):

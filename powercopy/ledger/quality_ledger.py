@@ -19,6 +19,10 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # 仅类型标注用；QualityLedger 运行时不依赖业务评分模块
+    from powercopy.ledger.business_review import BusinessReviewLedger
 
 SCHEMA_VERSION = "quality-metrics-v1"
 BEIJING = timezone(timedelta(hours=8))
@@ -212,11 +216,21 @@ class QualityLedger:
         }
 
 
-    def compare(self, config_hash_a: str, config_hash_b: str) -> dict:
+    def compare(
+        self,
+        config_hash_a: str,
+        config_hash_b: str,
+        *,
+        reviews: "BusinessReviewLedger | None" = None,
+    ) -> dict:
         """对比两个版本的关键指标（ADR-013）。
 
         返回每版的样本数、引用通过率、平均耗时、平均证据数，
         以及 B 相对 A 的差异，用于决定保留哪个版本。
+
+        业务评分聚合由调用方注入 ``reviews``；不传时新增字段为 None/0，
+        保持既有行为不变（评测 tag 对比等场景无需业务评分）。
+        否决评分的排除由 score_for_hash 内部完成，此处只消费结果。
         """
 
         def stats(hash_value: str) -> dict:
@@ -260,6 +274,16 @@ class QualityLedger:
         a = stats(config_hash_a)
         b = stats(config_hash_b)
 
+        # 业务评分：调用方注入才聚合；否决行已由 score_for_hash 内部排除。
+        for block, hash_value in ((a, config_hash_a), (b, config_hash_b)):
+            s = (
+                reviews.score_for_hash(hash_value)
+                if reviews is not None
+                else {"count": 0, "avg_score": None, "veto_count": 0}
+            )
+            block["business_score"] = s["avg_score"]
+            block["business_review_count"] = s["count"]
+
         def delta(key: str):
             va, vb = a.get(key), b.get(key)
             if va is None or vb is None:
@@ -274,6 +298,7 @@ class QualityLedger:
                 "avg_duration_ms": delta("avg_duration_ms"),
                 "avg_tokens": delta("avg_tokens"),
                 "avg_evidence": delta("avg_evidence"),
+                "business_score": delta("business_score"),
             },
             "note": (
                 "delta>0 表示 B 比 A 高；耗时/token 的 delta<0 才更好"

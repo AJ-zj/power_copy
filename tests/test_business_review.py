@@ -79,3 +79,45 @@ def test_list_all(tmp_path):
     led.submit("art-1", _req(), config_hash="abc123")
     led.submit("art-2", _req(), config_hash=None)
     assert len(led.list_all()) == 2
+
+
+def test_vetoed_review_excluded_from_average(tmp_path):
+    """否决行不计入 avg，A 版只有 1 份有效评分，B 版无评分。"""
+    from powercopy.ledger.quality_ledger import QualityLedger
+
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("a1", _req(), config_hash="h1")                 # 3.9
+    led.submit("a2", _req(veto=True, fact_score=1, evidence_score=1,
+                          readability_score=1), config_hash="h1")  # 排除
+    q = QualityLedger(tmp_path / "q.db")
+    q.record(request_id="r1", config_hash="h1", points_total=10, citations_ok=10)
+    out = q.compare("h1", "h2", reviews=led)
+    assert out["a"]["business_score"] == 3.9
+    assert out["a"]["business_review_count"] == 1
+    assert out["b"]["business_score"] is None
+    assert out["b"]["business_review_count"] == 0
+    assert out["delta"]["business_score"] is None
+
+
+def test_business_score_delta(tmp_path):
+    from powercopy.ledger.quality_ledger import QualityLedger
+
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("a1", _req(), config_hash="h1")                       # 3.9
+    led.submit("b1", _req(fact_score=5, evidence_score=5,
+                          readability_score=5), config_hash="h2")    # 5.0
+    q = QualityLedger(tmp_path / "q.db")
+    out = q.compare("h1", "h2", reviews=led)
+    assert out["delta"]["business_score"] == 1.1
+
+
+def test_compare_without_reviews_keeps_none(tmp_path):
+    """不传 reviews 时行为不变，business_score 为 None（向后兼容）。"""
+    from powercopy.ledger.quality_ledger import QualityLedger
+
+    q = QualityLedger(tmp_path / "q.db")
+    q.record(request_id="r1", config_hash="h1", points_total=10, citations_ok=10)
+    out = q.compare("h1", "h2")
+    assert out["a"]["business_score"] is None
+    assert out["a"]["business_review_count"] == 0
+    assert out["delta"]["business_score"] is None
