@@ -24,7 +24,7 @@
 
 ## Review Focus
 
-1. **分数越界**：`fact_score=6` 或 `0` 应被 Pydantic 拒绝（400），不进库 → Task 1 的 `test_scores_out_of_range_rejected`。
+1. **分数越界**：`fact_score=6` 或 `0` 应被 Pydantic 拒绝（FastAPI 统一返回 422），不进库 → Task 1 的 `test_scores_out_of_range_rejected`。
 2. **`config_hash` 为空的老文章**：可打分、可读取，但 `version_stats` 不把它算进任何版本 → Task 2 的 `test_null_config_hash_allowed`。
 3. **版本哈希解析**：`article_id` 在 `generation_metrics` 里对应多条记录（含 `is_eval=1`）时，只取 `is_eval=0 AND config_hash != ''` 的那条 → Task 2 的 `test_config_hash_resolution_ignores_eval_rows`。
 4. **否决项与加权分冲突**：`veto=True` 时即使三个 5 分，`compare()` 聚合也应能把该评分排除或标记 → Task 3 的 `test_vetoed_review_excluded_from_average`。
@@ -40,7 +40,7 @@
 | `powercopy/ledger/__init__.py` | 修改：导出新类 |
 | `workbench/content_api.py` | 修改：`build_articles_router` 内加 3 个端点；`build_admin_router` 内加 1 个列表端点 |
 | `powercopy/ledger/quality_ledger.py` | 修改：`compare()` 返回值增加 `business_score` 聚合 |
-| `workbench/content_runs_api.py` | 修改：`quality_compare` 端点无需改（透传 `quality.compare()` 结果即可） |
+| `workbench/content_runs_api.py` | 修改：注入 `BusinessReviewLedger` 并传给 `quality.compare(a, b, reviews=reviews)` |
 | `frontend/src/pages/content/ContentLibrary.tsx` | 修改：详情区加「业务评分」表单 |
 | `frontend/src/pages/content/AdminConsole.tsx` | 修改：版本对比结果表加「业务评分」一行 |
 | `tests/test_business_review.py` | 新建：数据层 + 聚合测试 |
@@ -606,26 +606,43 @@ git commit -m "feat(ui): 版本对比表增加业务评分行"
 
 ### Task 6: 全量回归与交付
 
-**Files:** 无新增
+**Files:**
+- Create: `docs/adr/ADR-015-business-review-scoring.md`
+- Modify: `docs/PROJECT_STATE.md`、`docs/CHANGELOG.md`（仅本模块相关段落；并行期间共享文档按 AGENTS.md 处理）
 
 - [ ] **Step 1: 全量回归**
 
 Run: `pytest tests -q --no-header -p no:cacheprovider`
 Expected: 全绿（记录实际数字，写入提交信息）
 
-- [ ] **Step 2: 敏感信息扫描**
+- [ ] **Step 2: 写 ADR-015**
 
-按 AGENTS.md「公开仓库约束」扫描待提交文件：密钥 / 企业敏感数据 / 个人信息 / 运行时数据。
+新增数据表 `business_reviews` 属「改变核心数据模型」，AGENTS.md 要求必须 ADR。至少覆盖：
+- 背景：业务评审分只存在于 Word 评审包的勾选框里，机器读不到；改版后无法判断业务质量升降
+- 备选方案（≥2，含「保持现状」）：A. 继续用 Word/Excel 勾选后手工转录；B. 系统内在线打分，存独立表；C. Excel 模板导入
+- 决策：B。3 维度沿用评委包、`weighted_score` 固定权重、否决项独立存、`config_hash` 可空
+- 后果：正面（结构化、可对比版本、可直接进评测体系）；负面/风险（评分主观、样本少、需要业务方愿意点几下）
+- **重新评估触发条件**：样本量到多少该改用多评委平均、权重是否该按业务反馈调整、是否引入 LLM 预评分做初筛、Word 评审包是否可下线
 
-- [ ] **Step 3: 推送分支**
+- [ ] **Step 3: 敏感信息扫描**
+
+按 AGENTS.md「公开仓库约束」扫描待提交文件：密钥 / 企业敏感数据 / 个人信息 / 运行时数据。重点检查 `storage/*.db` 未被 `git add`。
+
+- [ ] **Step 4: 更新共享文档**
+
+`docs/CHANGELOG.md` 加本模块条目；`docs/PROJECT_STATE.md` 更新当前能力与测试基线（数字取 Step 1 实际结果）。
+
+- [ ] **Step 5: 推送分支**
 
 ```bash
 git push origin feat/mvp05-cost
 ```
 
-- [ ] **Step 4: 记录交付信息**
+- [ ] **Step 6: 记录交付信息**
 
-分支名、最新 Commit SHA、测试结果实际数字，回报给用户。
+分支名、最新 Commit SHA、GitHub 分支链接、测试结果实际数字，回报给用户。
+
+**报告要求**：写 `task-6-report.md`，包含 ① 状态行；② 全量回归真实数字与耗时；③ 敏感扫描逐项结论；④ ADR 路径；⑤ commit SHA 与 push 结果。
 
 ---
 
