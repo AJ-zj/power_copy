@@ -75,6 +75,6 @@ storage/ingest/
 storage/pdf_staging/
 config/pdf_approval.json
 
-# Íâ²¿²Î¿¼½Ì³Ì£¨Ìå»ı´ó£¬²»½øÏîÄ¿ Git£»Ë÷ÒıÓÃ docs/references/£©
+# å¤–éƒ¨å‚è€ƒæ•™ç¨‹ï¼ˆä½“ç§¯å¤§ï¼Œä¸è¿›é¡¹ç›® Gitï¼›ç´¢å¼•ç”¨ docs/references/ï¼‰
 _refs/
 
