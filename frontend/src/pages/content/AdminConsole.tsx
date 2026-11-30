@@ -25,11 +25,14 @@ interface VersionRow {
 }
 interface CompareData {
   a: { config_hash: string; runs: number; citation_pass_rate: number | null;
-       avg_duration_ms: number | null; avg_tokens: number | null };
+       avg_duration_ms: number | null; avg_tokens: number | null;
+       business_score: number | null; business_review_count: number };
   b: { config_hash: string; runs: number; citation_pass_rate: number | null;
-       avg_duration_ms: number | null; avg_tokens: number | null };
+       avg_duration_ms: number | null; avg_tokens: number | null;
+       business_score: number | null; business_review_count: number };
   delta: { citation_pass_rate: number | null; avg_duration_ms: number | null;
-           avg_tokens: number | null; avg_evidence: number | null };
+           avg_tokens: number | null; avg_evidence: number | null;
+           business_score: number | null };
   note: string;
 }
 interface EvalCriteria {
@@ -509,7 +512,7 @@ export default function AdminConsole() {
               <Panel>
                 <h3>对比两个版本</h3>
                 <p className="admin-hint">
-                  选择两个版本哈希，看 B 相对 A 的指标差异。耗时/token 的负值才代表更好。
+                  选择两个版本哈希，看 B 相对 A 的指标差异。耗时/token 的负值才代表更好。业务评分来自文案库的人工打分，否决评分不计入平均。
                 </p>
                 <div className="admin-compare-form">
                   <label>A（旧版）
@@ -552,6 +555,12 @@ export default function AdminConsole() {
                           <td>{compare.a.avg_tokens ?? '—'}</td>
                           <td>{compare.b.avg_tokens ?? '—'}</td>
                           <td>{compare.delta.avg_tokens ?? '—'}</td>
+                        </tr>
+                        <tr>
+                          <td>业务评分</td>
+                          <td>{compare.a.business_score ?? '—'}{compare.a.business_review_count > 0 && ` (${compare.a.business_review_count}份)`}</td>
+                          <td>{compare.b.business_score ?? '—'}{compare.b.business_review_count > 0 && ` (${compare.b.business_review_count}份)`}</td>
+                          <td>{compare.delta.business_score ?? '—'}</td>
                         </tr>
                       </tbody>
                     </table>
