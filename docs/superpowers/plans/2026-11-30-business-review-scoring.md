@@ -180,54 +180,89 @@ git commit -m "feat(ledger): 业务评分数据表 BusinessReviewLedger，含加
 
 **关键点**：`build_articles_router` 和 `build_admin_router` 各需一个 `BusinessReviewLedger(storage_dir / "quality.db")` 实例——两个函数各自创建，不共享。
 
+**测试隔离**：测试用独立 `FastAPI()` + `tmp_path` 拼装两个 router，**不能** `from workbench.main import app`——那会把 `PROJECT/storage/quality.db` 真实开发库写脏，测试之间互相污染，重复跑还会因为 UNIQUE 冲突变脸。
+
 - [ ] **Step 1: 写失败测试** `tests/test_business_review_api.py`
 
 ```python
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from workbench.main import app
 
-def _client():
+from workbench.content_api import build_admin_router, build_articles_router
+
+PREFIX = "/api/workbench"
+
+
+@pytest.fixture()
+def client(tmp_path):
+    """独立临时库：绝不写真实 storage/quality.db。
+
+    goal: 测试之间互不依赖、可重复跑、不污染开发数据。
+    """
+    storage = tmp_path / "storage"
+    app = FastAPI()
+    app.include_router(build_articles_router(storage), prefix=PREFIX)
+    app.include_router(build_admin_router(tmp_path, storage), prefix=PREFIX)
     return TestClient(app)
 
-def test_submit_and_read():
-    c = _client()
-    r = c.post("/api/workbench/articles/art-1/business-review", json={
+
+def test_submit_and_read(client):
+    r = client.post(f"{PREFIX}/articles/art-1/business-review", json={
         "reviewer": "张三", "fact_score": 4, "evidence_score": 5,
         "readability_score": 3, "veto": False, "veto_reason": "", "note": "可用",
     })
     assert r.status_code == 200, r.text
     assert r.json()["data"]["weighted_score"] == 3.9
-    g = c.get("/api/workbench/articles/art-1/business-review")
+    g = client.get(f"{PREFIX}/articles/art-1/business-review")
     assert len(g.json()["data"]["reviews"]) == 1
 
-def test_invalid_score_returns_422():
-    c = _client()
-    r = c.post("/api/workbench/articles/art-1/business-review", json={
+
+def test_resubmit_updates_not_duplicates(client):
+    """同一打分人重复提交是更新，列表仍只有 1 行。"""
+    payload = {
+        "reviewer": "张三", "fact_score": 4, "evidence_score": 4, "readability_score": 4,
+    }
+    client.post(f"{PREFIX}/articles/art-9/business-review", json=payload)
+    payload["fact_score"] = 5
+    r = client.post(f"{PREFIX}/articles/art-9/business-review", json=payload)
+    assert r.status_code == 200
+    g = client.get(f"{PREFIX}/articles/art-9/business-review")
+    reviews = g.json()["data"]["reviews"]
+    assert len(reviews) == 1
+    assert reviews[0]["fact_score"] == 5
+
+
+def test_invalid_score_returns_422(client):
+    r = client.post(f"{PREFIX}/articles/art-1/business-review", json={
         "reviewer": "张三", "fact_score": 9, "evidence_score": 5, "readability_score": 3,
     })
     assert r.status_code == 422
 
-def test_extra_field_rejected():
-    c = _client()
-    r = c.post("/api/workbench/articles/art-1/business-review", json={
+
+def test_extra_field_rejected(client):
+    r = client.post(f"{PREFIX}/articles/art-1/business-review", json={
         "reviewer": "张三", "fact_score": 4, "evidence_score": 5,
         "readability_score": 3, "unexpected": 1,
     })
     assert r.status_code == 422
 
-def test_admin_list():
-    c = _client()
-    c.post("/api/workbench/articles/art-2/business-review", json={
+
+def test_admin_list(client):
+    client.post(f"{PREFIX}/articles/art-2/business-review", json={
         "reviewer": "李四", "fact_score": 5, "evidence_score": 5, "readability_score": 5,
     })
-    r = c.get("/api/workbench/admin/business-reviews")
+    r = client.get(f"{PREFIX}/admin/business-reviews")
     assert r.status_code == 200
     assert r.json()["data"]["count"] >= 1
 
+
 def test_config_hash_resolution_ignores_eval_rows(tmp_path):
     """eval 行与非空哈希都候选时，只取 is_eval=0 且 hash 非空的最新行。"""
-    from workbench.content_api import _resolve_config_hash
     from powercopy.ledger.quality_ledger import QualityLedger
+
+    from workbench.content_api import _resolve_config_hash
+
     db = tmp_path / "q.db"
     q = QualityLedger(db)
     q.record(request_id="r-old", article_id="art-x", config_hash="hash-old", is_eval=0)
@@ -235,10 +270,13 @@ def test_config_hash_resolution_ignores_eval_rows(tmp_path):
     q.record(request_id="r-new", article_id="art-x", config_hash="hash-new", is_eval=0)
     assert _resolve_config_hash(db, "art-x") == "hash-new"
 
+
 def test_config_hash_resolution_skips_empty_hash(tmp_path):
     """最新行 hash 为空时，回退到更早的非空行；全空返回 None。"""
-    from workbench.content_api import _resolve_config_hash
     from powercopy.ledger.quality_ledger import QualityLedger
+
+    from workbench.content_api import _resolve_config_hash
+
     db = tmp_path / "q.db"
     q = QualityLedger(db)
     q.record(request_id="r1", article_id="art-x", config_hash="hash-real", is_eval=0)
@@ -246,10 +284,17 @@ def test_config_hash_resolution_skips_empty_hash(tmp_path):
     assert _resolve_config_hash(db, "art-x") == "hash-real"
     assert _resolve_config_hash(db, "art-none") is None
 
-def test_null_config_hash_allowed():
+
+def test_missing_db_returns_none(tmp_path):
+    """quality.db 还不存在时不能炸，直接返回 None。"""
+    from workbench.content_api import _resolve_config_hash
+
+    assert _resolve_config_hash(tmp_path / "absent.db", "art-x") is None
+
+
+def test_null_config_hash_allowed(client):
     """老文章无哈希时 submit 仍成功，config_hash 为 null。"""
-    c = _client()
-    r = c.post("/api/workbench/articles/art-no-hash/business-review", json={
+    r = client.post(f"{PREFIX}/articles/art-no-hash/business-review", json={
         "reviewer": "王五", "fact_score": 3, "evidence_score": 3, "readability_score": 3,
     })
     assert r.status_code == 200
@@ -259,30 +304,61 @@ def test_null_config_hash_allowed():
 - [ ] **Step 2: 运行确认失败**
 
 Run: `pytest tests/test_business_review_api.py -q`
-Expected: FAIL — 404（路由不存在）
+Expected: FAIL —— `ImportError: cannot import name '_resolve_config_hash'`（函数还没写）；两个 router 端点相关断言 404。
 
 - [ ] **Step 3: 实现端点**
 
 在 `workbench/content_api.py` 顶部 import 追加 `BusinessReviewLedger, BusinessReviewRequest`。
 
-`build_articles_router` 内 `ledger = ContentLedger(...)` 后加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`。加模块级辅助函数 `_resolve_config_hash(db_path: Path, article_id: str) -> str | None`（放在两个 router builder 之前，直接打开传入的 db 路径）。
+`build_articles_router` 内 `ledger = ContentLedger(...)` 后加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`。加模块级辅助函数 `_resolve_config_hash(db_path: Path, article_id: str) -> str | None`（放在两个 router builder 之前，直接打开传入的 db 路径）：
+
+```python
+def _resolve_config_hash(db_path: Path, article_id: str) -> str | None:
+    """按 article_id 找最近一次非 eval 且有哈希的生成记录。
+
+    - 只读打开，库不存在直接返回 None（老库/新环境不能炸）。
+    - is_eval=1 的行是评测跑出来的，不能代表业务版本。
+    - config_hash='' 是 ADR-013 之前的老行，跳过继续往前找。
+    """
+    import sqlite3
+
+    if not db_path.is_file():
+        return None
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            """
+            SELECT config_hash FROM generation_metrics
+            WHERE article_id=? AND is_eval=0 AND config_hash != ''
+            ORDER BY id DESC LIMIT 1
+            """,
+            (article_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+```
 
 三个端点：
-- `POST /{article_id}/business-review`：入参 `BusinessReviewRequest`，调 `_resolve_config_hash`，再 `reviews.submit(...)`，返回 `{"data": <row>}`。
+- `POST /{article_id}/business-review`：入参 `BusinessReviewRequest`，调 `_resolve_config_hash(storage_dir / "quality.db", article_id)`，再 `reviews.submit(article_id, payload, config_hash)`，返回 `{"data": <row>}`。**不校验文章是否存在**——评审包里的文章可能是评测/历史数据，业务方要对它打分，卡 404 会挡掉真实需求；`article_id` 由调用方保证。
 - `GET /{article_id}/business-review`：`{"data": {"reviews": reviews.get(article_id)}}`
-- `GET /admin/business-reviews`（在 `build_admin_router` 内，靠近 `/reports` 之前）：`{"data": {"reviews": reviews.list_all(), "count": ...}}`
+- `GET /admin/business-reviews`（在 `build_admin_router` 内，靠近 `/reports` 之前）：`{"data": {"reviews": reviews.list_all(), "count": len(reviews.list_all())}}`。同样在 `build_admin_router` 里加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`。
 
 注意路由顺序：`/{article_id}/business-review`（两段）必须在 `/{article_id}`（一段）**之前**注册，否则 FastAPI 会先匹配到 `get_article`。现有 `get_article` 在 L92，新增端点插到 L92 之前。
 
 - [ ] **Step 4: 运行确认通过**
 
 Run: `pytest tests/test_business_review_api.py -q`
-Expected: 7 passed
+Expected: 9 passed（submit_and_read / resubmit_updates_not_duplicates / invalid_score_422 / extra_field_rejected / admin_list / hash_ignores_eval / hash_skips_empty / missing_db_none / null_hash_allowed）
 
 - [ ] **Step 5: 确认没破坏既有端点**
 
 Run: `pytest tests -q -k 'articles or admin or content_api'`
 Expected: 全绿（结合当时基线数字判断）
+
+另外跑一次全量，确认 Task 1 的 8 条仍然通过：
+Run: `pytest tests/test_business_review.py -q`
+Expected: 8 passed
 
 - [ ] **Step 6: Commit**
 
