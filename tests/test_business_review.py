@@ -44,11 +44,17 @@ def test_different_reviewers_are_separate_rows(tmp_path):
 
 
 def test_scores_out_of_range_rejected():
-    try:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
         _req(fact_score=6)
-        assert False, "6 分应被拒绝"
-    except Exception:
-        pass
+    with pytest.raises(ValidationError):
+        _req(fact_score=0)
+    with pytest.raises(ValidationError):
+        _req(evidence_score=6)
+    with pytest.raises(ValidationError):
+        _req(readability_score=0)
 
 
 def test_null_config_hash_allowed(tmp_path):
