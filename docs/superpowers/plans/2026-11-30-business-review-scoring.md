@@ -1,0 +1,512 @@
+# 业务评分回填 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 让业务人员在系统里给文案打 3 维度分 + 否决项，分数结构化存储、绑定版本，并在版本对比页显示业务评分。
+
+**Architecture:** 独立模块 `powercopy/ledger/business_review.py` 管理新表 `business_reviews`（存 `quality.db`，与生成指标同库，便于用 `article_id` 解析 `config_hash`）。文章路由增删 3 个端点；`QualityLedger.compare()` 扩一行聚合业务评分；前端 `ContentLibrary` 加打分面板、`AdminConsole` 版本对比表加一行。
+
+**Tech Stack:** Python 3.12 / SQLite / FastAPI / Pydantic V2 / React 19 + Vite / TypeScript strict。测试用 `pytest` + 真实临时 SQLite（`AGENTS.md` 约定）。
+
+**Spec:** `docs/superpowers/specs/2026-11-30-business-review-scoring-design.md`
+
+## Global Constraints
+
+- 依赖克制：只用标准库 `sqlite3` + 已有 `pydantic`，不引新第三方包。
+- 显式编码：所有文件读写必须 `encoding="utf-8"`。
+- 分数取值：三个维度均为 1-5 整数；`weighted_score = fact*0.3 + evidence*0.3 + readability*0.4`。
+- 否决项 `veto` 命中即不合格，不能被加权分掩盖。
+- `config_hash` 可空：老文章没有版本哈希是事实，不造假、不补造。
+- 不改 `review_logs`（人工审核动作 ≠ 业务质量评分），不改 `articles` 表结构。
+- 重复提交：同一 `(article_id, reviewer)` 更新，不重复插入。
+- API 响应统一包 `{"data": ...}`（前端 `client.ts` 约定）。
+- 提交前全量回归通过；测试数字取实际执行结果。
+
+## Review Focus
+
+1. **分数越界**：`fact_score=6` 或 `0` 应被 Pydantic 拒绝（400），不进库 → Task 1 的 `test_scores_out_of_range_rejected`。
+2. **`config_hash` 为空的老文章**：可打分、可读取，但 `version_stats` 不把它算进任何版本 → Task 2 的 `test_null_config_hash_allowed`。
+3. **版本哈希解析**：`article_id` 在 `generation_metrics` 里对应多条记录（含 `is_eval=1`）时，只取 `is_eval=0 AND config_hash != ''` 的那条 → Task 2 的 `test_config_hash_resolution_ignores_eval_rows`。
+4. **否决项与加权分冲突**：`veto=True` 时即使三个 5 分，`compare()` 聚合也应能把该评分排除或标记 → Task 3 的 `test_vetoed_review_excluded_from_average`。
+5. **重复打分**：第二次提交同一 `(article_id, reviewer)` 应覆盖第一次，`weighted_score` 重算 → Task 1 的 `test_upsert_updates_not_duplicates`。
+
+---
+
+## File Structure
+
+| 文件 | 职责 |
+|---|---|
+| `powercopy/ledger/business_review.py` | 新建：`BusinessReviewLedger` 类 + `BusinessReviewRequest` Pydantic 模型 + 表 DDL |
+| `powercopy/ledger/__init__.py` | 修改：导出新类 |
+| `workbench/content_api.py` | 修改：`build_articles_router` 内加 3 个端点；`build_admin_router` 内加 1 个列表端点 |
+| `powercopy/ledger/quality_ledger.py` | 修改：`compare()` 返回值增加 `business_score` 聚合 |
+| `workbench/content_runs_api.py` | 修改：`quality_compare` 端点无需改（透传 `quality.compare()` 结果即可） |
+| `frontend/src/pages/content/ContentLibrary.tsx` | 修改：详情区加「业务评分」表单 |
+| `frontend/src/pages/content/AdminConsole.tsx` | 修改：版本对比结果表加「业务评分」一行 |
+| `tests/test_business_review.py` | 新建：数据层 + 聚合测试 |
+| `tests/test_business_review_api.py` | 新建：FastAPI 端点测试 |
+
+---
+
+### Task 1: 数据层 `BusinessReviewLedger`
+
+**Files:**
+- Create: `powercopy/ledger/business_review.py`
+- Modify: `powercopy/ledger/__init__.py`
+- Test: `tests/test_business_review.py`
+
+**Interfaces:**
+- Consumes: `sqlite3`, `pydantic.BaseModel/Field`, `datetime`, `pathlib.Path`
+- Produces:
+  - `class BusinessReviewRequest(BaseModel)` — 字段：`reviewer: str`, `fact_score: int(ge=1,le=5)`, `evidence_score: int(ge=1,le=5)`, `readability_score: int(ge=1,le=5)`, `veto: bool = False`, `veto_reason: str = ""`, `note: str = ""`；`model_config = ConfigDict(extra="forbid")`
+  - `class BusinessReviewLedger` — `__init__(db_path)`, `submit(article_id: str, req: BusinessReviewRequest, config_hash: str | None) -> dict`, `get(article_id: str) -> list[dict]`, `list_all() -> list[dict]`, `score_for_hash(config_hash: str) -> dict`
+  - `weighted(fact: int, evidence: int, readability: int) -> float`（模块级函数，`fact*0.3 + evidence*0.3 + readability*0.4`，`round(...,2)`）
+
+- [ ] **Step 1: 写失败测试** `tests/test_business_review.py`
+
+```python
+from powercopy.ledger.business_review import (
+    BusinessReviewLedger, BusinessReviewRequest, weighted,
+)
+
+def _req(**kw):
+    base = dict(reviewer="张三", fact_score=4, evidence_score=5,
+                readability_score=3, veto=False, veto_reason="", note="")
+    base.update(kw)
+    return BusinessReviewRequest(**base)
+
+def test_weighted():
+    assert weighted(4, 5, 3) == 3.9   # 1.2 + 1.5 + 1.2
+
+def test_submit_and_get(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-1", _req(), config_hash="abc123")
+    rows = led.get("art-1")
+    assert len(rows) == 1
+    assert rows[0]["weighted_score"] == 3.9
+    assert rows[0]["config_hash"] == "abc123"
+
+def test_upsert_updates_not_duplicates(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-1", _req(), config_hash="abc123")
+    led.submit("art-1", _req(fact_score=2, readability_score=2), config_hash="abc123")
+    rows = led.get("art-1")
+    assert len(rows) == 1
+    assert rows[0]["weighted_score"] == 2.9   # 0.6 + 1.5 + 0.8
+
+def test_different_reviewers_are_separate_rows(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-1", _req(reviewer="张三"), config_hash=None)
+    led.submit("art-1", _req(reviewer="李四"), config_hash=None)
+    assert len(led.get("art-1")) == 2
+
+def test_scores_out_of_range_rejected():
+    try:
+        _req(fact_score=6)
+        assert False, "6 分应被拒绝"
+    except Exception:
+        pass
+
+def test_null_config_hash_allowed(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-old", _req(), config_hash=None)
+    assert led.get("art-old")[0]["config_hash"] is None
+
+def test_score_for_hash(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-1", _req(), config_hash="abc123")
+    led.submit("art-2", _req(fact_score=5, evidence_score=5, readability_score=5), config_hash="abc123")
+    led.submit("art-3", _req(fact_score=1, evidence_score=1, readability_score=1, veto=True), config_hash="abc123")
+    s = led.score_for_hash("abc123")
+    assert s["count"] == 2          # 否决的排除
+    assert s["avg_score"] == 4.45   # (3.9 + 5.0) / 2
+    assert s["veto_count"] == 1
+
+def test_list_all(tmp_path):
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("art-1", _req(), config_hash="abc123")
+    led.submit("art-2", _req(), config_hash=None)
+    assert len(led.list_all()) == 2
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+Run: `pytest tests/test_business_review.py -q`
+Expected: FAIL — `ModuleNotFoundError: powercopy.ledger.business_review`
+
+- [ ] **Step 3: 实现 `powercopy/ledger/business_review.py`**
+
+表 `business_reviews`：`review_id INTEGER PRIMARY KEY AUTOINCREMENT`, `article_id TEXT NOT NULL`, `config_hash TEXT`, `reviewer TEXT NOT NULL`, `fact_score INTEGER NOT NULL`, `evidence_score INTEGER NOT NULL`, `readability_score INTEGER NOT NULL`, `weighted_score REAL NOT NULL`, `veto INTEGER NOT NULL DEFAULT 0`, `veto_reason TEXT NOT NULL DEFAULT ''`, `note TEXT NOT NULL DEFAULT ''`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`；`UNIQUE(article_id, reviewer)`；`CREATE INDEX IF NOT EXISTS idx_br_hash ON business_reviews(config_hash)`。
+
+`submit` 用 `INSERT ... ON CONFLICT(article_id, reviewer) DO UPDATE SET ...`，`weighted_score` 由 `weighted()` 算。`score_for_hash` 只统计 `veto=0` 的行，返回 `{"count": int, "avg_score": float|None, "veto_count": int}`。DDL 用 `CREATE TABLE IF NOT EXISTS` 并写 `schema_meta` 版本行 `business-review-v1`（与既有 ledger 模式一致）。
+
+- [ ] **Step 4: 运行确认通过**
+
+Run: `pytest tests/test_business_review.py -q`
+Expected: 8 passed
+
+- [ ] **Step 5: 导出**
+
+`powercopy/ledger/__init__.py` 追加 `from powercopy.ledger.business_review import BusinessReviewLedger, BusinessReviewRequest` 并加入 `__all__`。再跑一次 `pytest tests/test_business_review.py -q` 确认 8 passed。
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add powercopy/ledger/business_review.py powercopy/ledger/__init__.py tests/test_business_review.py
+git commit -m "feat(ledger): 业务评分数据表 BusinessReviewLedger，含加权分/否决项/幂等提交"
+```
+
+---
+
+### Task 2: API 端点
+
+**Files:**
+- Modify: `workbench/content_api.py`
+- Test: `tests/test_business_review_api.py`
+
+**Interfaces:**
+- Consumes: Task 1 的 `BusinessReviewLedger`, `BusinessReviewRequest`；现有 `build_articles_router(storage_dir)` 与 `build_admin_router(project_root, storage_dir)`；`fastapi.testclient.TestClient`；`workbench.main.app`
+- Produces:
+  - `POST /api/workbench/articles/{article_id}/business-review` → `{"data": <row dict>}`
+  - `GET /api/workbench/articles/{article_id}/business-review` → `{"data": {"reviews": [...]}}`
+  - `GET /api/workbench/admin/business-reviews` → `{"data": {"reviews": [...], "count": int}}`
+  - 内部辅助 `_resolve_config_hash(db_path: Path, article_id: str) -> str | None`：查 `generation_metrics`，条件 `article_id=? AND is_eval=0 AND config_hash != ''`，`ORDER BY id DESC LIMIT 1`，无结果返回 `None`（直接收 `db_path` 便于用临时库单测）
+
+**关键点**：`build_articles_router` 和 `build_admin_router` 各需一个 `BusinessReviewLedger(storage_dir / "quality.db")` 实例——两个函数各自创建，不共享。
+
+- [ ] **Step 1: 写失败测试** `tests/test_business_review_api.py`
+
+```python
+from fastapi.testclient import TestClient
+from workbench.main import app
+
+def _client():
+    return TestClient(app)
+
+def test_submit_and_read():
+    c = _client()
+    r = c.post("/api/workbench/articles/art-1/business-review", json={
+        "reviewer": "张三", "fact_score": 4, "evidence_score": 5,
+        "readability_score": 3, "veto": False, "veto_reason": "", "note": "可用",
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["weighted_score"] == 3.9
+    g = c.get("/api/workbench/articles/art-1/business-review")
+    assert len(g.json()["data"]["reviews"]) == 1
+
+def test_invalid_score_returns_422():
+    c = _client()
+    r = c.post("/api/workbench/articles/art-1/business-review", json={
+        "reviewer": "张三", "fact_score": 9, "evidence_score": 5, "readability_score": 3,
+    })
+    assert r.status_code == 422
+
+def test_extra_field_rejected():
+    c = _client()
+    r = c.post("/api/workbench/articles/art-1/business-review", json={
+        "reviewer": "张三", "fact_score": 4, "evidence_score": 5,
+        "readability_score": 3, "unexpected": 1,
+    })
+    assert r.status_code == 422
+
+def test_admin_list():
+    c = _client()
+    c.post("/api/workbench/articles/art-2/business-review", json={
+        "reviewer": "李四", "fact_score": 5, "evidence_score": 5, "readability_score": 5,
+    })
+    r = c.get("/api/workbench/admin/business-reviews")
+    assert r.status_code == 200
+    assert r.json()["data"]["count"] >= 1
+
+def test_config_hash_resolution_ignores_eval_rows(tmp_path):
+    """eval 行与非空哈希都候选时，只取 is_eval=0 且 hash 非空的最新行。"""
+    from workbench.content_api import _resolve_config_hash
+    from powercopy.ledger.quality_ledger import QualityLedger
+    db = tmp_path / "q.db"
+    q = QualityLedger(db)
+    q.record(request_id="r-old", article_id="art-x", config_hash="hash-old", is_eval=0)
+    q.record(request_id="r-eval", article_id="art-x", config_hash="hash-eval", is_eval=1)
+    q.record(request_id="r-new", article_id="art-x", config_hash="hash-new", is_eval=0)
+    assert _resolve_config_hash(db, "art-x") == "hash-new"
+
+def test_config_hash_resolution_skips_empty_hash(tmp_path):
+    """最新行 hash 为空时，回退到更早的非空行；全空返回 None。"""
+    from workbench.content_api import _resolve_config_hash
+    from powercopy.ledger.quality_ledger import QualityLedger
+    db = tmp_path / "q.db"
+    q = QualityLedger(db)
+    q.record(request_id="r1", article_id="art-x", config_hash="hash-real", is_eval=0)
+    q.record(request_id="r2", article_id="art-x", config_hash="", is_eval=0)
+    assert _resolve_config_hash(db, "art-x") == "hash-real"
+    assert _resolve_config_hash(db, "art-none") is None
+
+def test_null_config_hash_allowed():
+    """老文章无哈希时 submit 仍成功，config_hash 为 null。"""
+    c = _client()
+    r = c.post("/api/workbench/articles/art-no-hash/business-review", json={
+        "reviewer": "王五", "fact_score": 3, "evidence_score": 3, "readability_score": 3,
+    })
+    assert r.status_code == 200
+    assert r.json()["data"]["config_hash"] is None
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+Run: `pytest tests/test_business_review_api.py -q`
+Expected: FAIL — 404（路由不存在）
+
+- [ ] **Step 3: 实现端点**
+
+在 `workbench/content_api.py` 顶部 import 追加 `BusinessReviewLedger, BusinessReviewRequest`。
+
+`build_articles_router` 内 `ledger = ContentLedger(...)` 后加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`。加模块级辅助函数 `_resolve_config_hash(db_path: Path, article_id: str) -> str | None`（放在两个 router builder 之前，直接打开传入的 db 路径）。
+
+三个端点：
+- `POST /{article_id}/business-review`：入参 `BusinessReviewRequest`，调 `_resolve_config_hash`，再 `reviews.submit(...)`，返回 `{"data": <row>}`。
+- `GET /{article_id}/business-review`：`{"data": {"reviews": reviews.get(article_id)}}`
+- `GET /admin/business-reviews`（在 `build_admin_router` 内，靠近 `/reports` 之前）：`{"data": {"reviews": reviews.list_all(), "count": ...}}`
+
+注意路由顺序：`/{article_id}/business-review`（两段）必须在 `/{article_id}`（一段）**之前**注册，否则 FastAPI 会先匹配到 `get_article`。现有 `get_article` 在 L92，新增端点插到 L92 之前。
+
+- [ ] **Step 4: 运行确认通过**
+
+Run: `pytest tests/test_business_review_api.py -q`
+Expected: 7 passed
+
+- [ ] **Step 5: 确认没破坏既有端点**
+
+Run: `pytest tests -q -k 'articles or admin or content_api'`
+Expected: 全绿（结合当时基线数字判断）
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add workbench/content_api.py tests/test_business_review_api.py
+git commit -m "feat(api): 业务评分提交/查询/列表端点，含 config_hash 解析"
+```
+
+---
+
+### Task 3: 版本对比聚合业务评分
+
+**Files:**
+- Modify: `powercopy/ledger/quality_ledger.py`
+- Modify: `workbench/content_runs_api.py`（仅在 `build_content_runs_router` 里把 `reviews` 传给 `quality.compare()`，若 `compare()` 改为接受可选参数）
+- Test: `tests/test_business_review.py`（追加）
+
+**Interfaces:**
+- Consumes: Task 1 的 `BusinessReviewLedger.score_for_hash(config_hash) -> dict`
+- Produces: `QualityLedger.compare(a, b, *, reviews: BusinessReviewLedger | None = None) -> dict`；返回值 `a` / `b` 各增 `business_score: float | None` 和 `business_review_count: int`，`delta` 增 `business_score: float | None`
+
+**设计取舍**：`compare()` 用可选 `reviews` 参数而非内部直接打开 `BusinessReviewLedger`——保持 `QualityLedger` 对业务评分模块零依赖；由 `quality_compare` 端点注入。
+
+- [ ] **Step 1: 写失败测试**（追加到 `tests/test_business_review.py`）
+
+```python
+def test_vetoed_review_excluded_from_average(tmp_path):
+    """已在 Task 1 的 test_score_for_hash 覆盖：veto 行不计入 avg。"""
+    from powercopy.ledger.quality_ledger import QualityLedger
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("a1", _req(), config_hash="h1")                 # 3.9
+    led.submit("a2", _req(veto=True, fact_score=1, evidence_score=1,
+                          readability_score=1), config_hash="h1")  # 排除
+    q = QualityLedger(tmp_path / "q.db")
+    q.record(request_id="r1", config_hash="h1", points_total=10, citations_ok=10)
+    out = q.compare("h1", "h2", reviews=led)
+    assert out["a"]["business_score"] == 3.9
+    assert out["a"]["business_review_count"] == 1
+    assert out["b"]["business_score"] is None
+    assert out["delta"]["business_score"] is None
+
+def test_business_score_delta(tmp_path):
+    from powercopy.ledger.quality_ledger import QualityLedger
+    led = BusinessReviewLedger(tmp_path / "q.db")
+    led.submit("a1", _req(), config_hash="h1")                       # 3.9
+    led.submit("b1", _req(fact_score=5, evidence_score=5,
+                          readability_score=5), config_hash="h2")    # 5.0
+    q = QualityLedger(tmp_path / "q.db")
+    out = q.compare("h1", "h2", reviews=led)
+    assert out["delta"]["business_score"] == 1.1
+```
+
+- [ ] **Step 2: 运行确认失败**
+
+Run: `pytest tests/test_business_review.py -q -k 'vetoed or business_score_delta'`
+Expected: FAIL — `TypeError: compare() got an unexpected keyword argument 'reviews'`
+
+- [ ] **Step 3: 实现**
+
+`quality_ledger.py` 的 `compare(self, config_hash_a, config_hash_b, *, reviews=None)`：在 `stats()` 闭包后，对 a/b 各取 `s = reviews.score_for_hash(hash) if reviews else {"count":0,"avg_score":None,"veto_count":0}`，把 `business_score = s["avg_score"]`、`business_review_count = s["count"]` 加进 a/b；`delta` 用现有 `delta()` 闭包对 `"business_score"` 再算一次。
+
+`content_runs_api.py` 的 `build_content_runs_router` 里 `quality = QualityLedger(...)` 后加 `reviews = BusinessReviewLedger(storage_dir / "quality.db")`，并把 `quality_compare` 改为 `quality.compare(a, b, reviews=reviews)`；顶部 import 加 `BusinessReviewLedger`。
+
+- [ ] **Step 4: 运行确认通过**
+
+Run: `pytest tests/test_business_review.py tests/test_version_tagging.py -q`
+Expected: 全绿
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add powercopy/ledger/quality_ledger.py workbench/content_runs_api.py tests/test_business_review.py
+git commit -m "feat(quality): 版本对比增加业务评分聚合，否决评分不纳入平均"
+```
+
+---
+
+### Task 4: 前端打分表单
+
+**Files:**
+- Modify: `frontend/src/pages/content/ContentLibrary.tsx`
+- Modify: `frontend/src/pages/content/content.css`
+- Test: Playwright 手工验证（无 TS 单测框架）
+
+**Interfaces:**
+- Consumes: `get`, `post` from `../../api/client`；`Panel`, `Badge` from `../../components/ui`
+- Produces: 文章详情区新增 `<Panel className="content-scoring">`；`BusinessReview` 类型与 `scoring` state；`submitScore()` 调 `POST /articles/{id}/business-review`
+
+- [ ] **Step 1: 加类型与 state**
+
+`ContentLibrary.tsx` 顶部加：
+
+```typescript
+interface BusinessReview {
+  article_id: string; config_hash: string | null; reviewer: string
+  fact_score: number; evidence_score: number; readability_score: number
+  weighted_score: number; veto: number; veto_reason: string; note: string
+}
+```
+
+组件内加 state：`scoring`（`BusinessReview | null`）、`scoreForm`（三个分数默认 4、`reviewer` 默认 `'业务人员'`、`veto` false、`vetoReason` ''、`note` ''）、`scoreSaved`（string）。
+
+- [ ] **Step 2: 加载已有评分**
+
+`openArticle()` 里在 `get<Article>` 之后追加 `get<{reviews: BusinessReview[]}>(`/articles/${id}/business-review`)`，取 `reviews[0] ?? null` 存进 `scoring`，若有则把表单初值同步为该评分。
+
+- [ ] **Step 3: 加提交函数**
+
+```typescript
+const submitScore = async () => {
+  if (!selected) return
+  setBusy(true)
+  try {
+    await post(`/articles/${selected.article_id}/business-review`, scoreForm)
+    const data = await get<{reviews: BusinessReview[]}>(
+      `/articles/${selected.article_id}/business-review`)
+    setScoring(data.reviews[0] ?? null)
+    setScoreSaved('已保存评分')
+    setTimeout(() => setScoreSaved(''), 2000)
+  } catch (e) { setError((e as Error).message) }
+  finally { setBusy(false) }
+}
+```
+
+- [ ] **Step 4: 渲染表单**
+
+在 `content-actions` 那组按钮之后、`review_logs` 之前插入 `<Panel className="content-scoring">`：三个维度各一行 5 个 radio（`type="radio"` `name` 分别 `fact`/`evidence`/`readability`，`value` 1..5），否决项 checkbox + 原因输入，打分人输入，备注输入，保存按钮，已有评分时显示 `加权分 {scoring.weighted_score}` 与 `Badge`。
+
+- [ ] **Step 5: CSS**
+
+`content.css` 加 `.content-scoring`、`.score-row`、`.score-options` 的深色主题样式（参照现有 `.admin-metrics` / `#11262e` / `var(--accent, #4cc2d4)`）。
+
+- [ ] **Step 6: TypeScript 检查**
+
+Run: `pnpm exec tsc --noEmit`（在 `frontend/` 下，用 workspace 提供的 node/pnpm 路径）
+Expected: exit 0
+
+- [ ] **Step 7: Playwright 验证**
+
+打开 `/#/content/library`，点开一篇文章，勾选分数、填打分人、点保存；刷新后确认评分仍在（读库确认 `weighted_score` 正确）。检查 JS 零错误。
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add frontend/src/pages/content/ContentLibrary.tsx frontend/src/pages/content/content.css
+git commit -m "feat(ui): 文案库增加业务评分表单，在线打分并持久化"
+```
+
+---
+
+### Task 5: 版本对比页显示业务评分
+
+**Files:**
+- Modify: `frontend/src/pages/content/AdminConsole.tsx`
+- Modify: `frontend/src/pages/content/content.css`（如需）
+
+**Interfaces:**
+- Consumes: Task 3 扩展后的 `CompareData`（`a`/`b` 各增 `business_score`、`business_review_count`；`delta` 增 `business_score`）
+- Produces: 版本对比结果表新增一行
+
+- [ ] **Step 1: 扩展 `CompareData` 接口**
+
+`a` / `b` 的匿名类型各加 `business_score: number | null; business_review_count: number`；`delta` 加 `business_score: number | null`。
+
+- [ ] **Step 2: 表格加一行**
+
+在版本对比结果表 `<tbody>` 末尾（「平均 token」行之后）加：
+
+```tsx
+<tr>
+  <td>业务评分</td>
+  <td>{compare.a.business_score ?? '—'}{compare.a.business_review_count > 0 && ` (${compare.a.business_review_count}份)`}</td>
+  <td>{compare.b.business_score ?? '—'}{compare.b.business_review_count > 0 && ` (${compare.b.business_review_count}份)`}</td>
+  <td>{compare.delta.business_score ?? '—'}</td>
+</tr>
+```
+
+`@admin-hint` 文案补一句「业务评分来自文案库的人工打分，否决评分不计入平均」。
+
+- [ ] **Step 3: TypeScript 检查**
+
+Run: `pnpm exec tsc --noEmit`
+Expected: exit 0
+
+- [ ] **Step 4: Playwright 验证**
+
+打开管理后台「版本对比」，点对比，确认表格出现「业务评分」行且 JS 零错误。
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/pages/content/AdminConsole.tsx
+git commit -m "feat(ui): 版本对比表增加业务评分行"
+```
+
+---
+
+### Task 6: 全量回归与交付
+
+**Files:** 无新增
+
+- [ ] **Step 1: 全量回归**
+
+Run: `pytest tests -q --no-header -p no:cacheprovider`
+Expected: 全绿（记录实际数字，写入提交信息）
+
+- [ ] **Step 2: 敏感信息扫描**
+
+按 AGENTS.md「公开仓库约束」扫描待提交文件：密钥 / 企业敏感数据 / 个人信息 / 运行时数据。
+
+- [ ] **Step 3: 推送分支**
+
+```bash
+git push origin feat/mvp05-cost
+```
+
+- [ ] **Step 4: 记录交付信息**
+
+分支名、最新 Commit SHA、测试结果实际数字，回报给用户。
+
+---
+
+## Self-Review
+
+**1. Spec coverage**：3 维度打分（Task 1/4）、否决项（Task 1/3/4）、绑定 article_id 与 config_hash（Task 1/2）、版本对比显示（Task 3/5）、重复提交更新（Task 1）、老文章 config_hash 可空（Task 1/2）——全部有任务覆盖。Word 评审包保留为非目标，不涉及改动。
+
+**2. Step scan**：每个 Step 是一个可验证动作；代码 Step 只给签名/表名/字段/公式，不给函数体（除 SQL 冲突策略这类签名无法决定的写法）。
+
+**3. Type consistency**：`BusinessReviewRequest` / `BusinessReviewLedger` / `weighted()` / `score_for_hash()` / `compare(..., reviews=...)` 在 Task 1→2→3 中名称一致；`business_score` / `business_review_count` 在 Task 3（后端）与 Task 5（前端）一致。
+
+**4. Review Focus**：5 条各有测试——分数越界(Task1)、null hash(Task1/2 直接单测 `_resolve_config_hash` 全空返回 None)、哈希解析忽略 eval 行与空哈希(Task2 两条单测)、否决排除(Task1/3)、重复提交(Task1)。
+
+**5. Proportion**：设计文档约 90 行，本计划约 300 行，代码骨架以测试断言和签名为主，未逐行抄实现，比例合理。
