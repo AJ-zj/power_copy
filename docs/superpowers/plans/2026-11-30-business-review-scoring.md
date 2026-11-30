@@ -101,11 +101,17 @@ def test_different_reviewers_are_separate_rows(tmp_path):
     assert len(led.get("art-1")) == 2
 
 def test_scores_out_of_range_rejected():
-    try:
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
         _req(fact_score=6)
-        assert False, "6 分应被拒绝"
-    except Exception:
-        pass
+    with pytest.raises(ValidationError):
+        _req(fact_score=0)
+    with pytest.raises(ValidationError):
+        _req(evidence_score=6)
+    with pytest.raises(ValidationError):
+        _req(readability_score=0)
 
 def test_null_config_hash_allowed(tmp_path):
     led = BusinessReviewLedger(tmp_path / "q.db")
@@ -510,3 +516,9 @@ git push origin feat/mvp05-cost
 **4. Review Focus**：5 条各有测试——分数越界(Task1)、null hash(Task1/2 直接单测 `_resolve_config_hash` 全空返回 None)、哈希解析忽略 eval 行与空哈希(Task2 两条单测)、否决排除(Task1/3)、重复提交(Task1)。
 
 **5. Proportion**：设计文档约 90 行，本计划约 300 行，代码骨架以测试断言和签名为主，未逐行抄实现，比例合理。
+
+**6. Post-review correction (Task 1, review round 1)**：Task reviewer 发现 brief 里
+`test_scores_out_of_range_rejected` 用 `try/except Exception: pass` 把 `assert False`
+也吞掉，是永真测试（plan-mandated Important finding）。已把 plans 与
+`task-1-brief.md` 中该测试改为 `pytest.raises(ValidationError)` 覆盖三维度的
+上下界（0/6）。生产代码 `Field(ge=1,le=5)` 本身正确，无需改。
