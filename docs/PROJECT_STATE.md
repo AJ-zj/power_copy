@@ -1,8 +1,8 @@
 # PROJECT_STATE
 
-**最后更新**：2026-11-26（V2.1 MVP-01 检索集成完成后）
-**当前阶段**：阶段05 检索链路完成并已接入 Agent（V2.1 MVP-01）；下一步 MVP-02 政策研究与证据包
-**代码基线**：1189 项测试通过
+**最后更新**：2026-11-30（MVP-05 业务评审评分回填完成后）
+**当前阶段**：阶段05 检索链路完成并已接入 Agent（V2.1 MVP-01）；MVP-05 业务评分回填已交付
+**代码基线**：1644 passed, 1 skipped（2026-11-30 全量回归实测）
 
 ---
 
@@ -26,9 +26,38 @@
 | 05-A | BM25 词法检索基线 | ✅ 已验收 | 81 |
 | 05-B | Dense 向量检索 | ✅ 已验收 | 46 |
 | 05.5-A | Hybrid 混合检索（RRF） | ✅ 已验收 | 68 |
-| MVP-01 | 检索集成（接入 Agent） | ✅ **本次完成** | 55 |
+| MVP-01 | 检索集成（接入 Agent） | ✅ 已验收 | 55 |
+| MVP-05 | 业务评审评分回填 | ✅ **本次完成** | 全量回归覆盖 |
 
-**测试总数**：1189 passed
+**测试总数**：1644 passed, 1 skipped（2026-11-30 实测，`pytest tests -q --no-header -p no:cacheprovider`，耗时 381.21s）
+
+---
+
+## 一-A、MVP-05 交付摘要（业务评审评分回填）
+
+### 解决的问题
+
+业务质量评分原先只在 `docs/review/业务验证评审包-2026-11-29.docx` 的打印勾选框里，
+系统读不到；改版后无法判断业务质量升降。ADR-014 的评测集只覆盖客观指标，缺人工质量维度。
+
+### 交付内容
+
+- 新增 `business_reviews` 独立表（与 `generation_metrics` 同库 `storage/quality.db`），
+  不改 `review_logs`、不改 `articles` 表结构
+- 三维度沿用评审包（事实准确性 / 证据充分性 / 可读性，1–5 分）；
+  加权分 `fact*0.3 + evidence*0.3 + readability*0.4`
+- 否决项独立存储，按版本聚合时排除否决行、单独计 `veto_count`；
+  同一 `(article_id, reviewer)` 重复提交为更新
+- `config_hash` 可空：老文章可打分但不进版本对比；有哈希的文章提交时从
+  `generation_metrics` 解析并绑定版本
+- 新增提交 / 查询 / 列表 API；文案库页面增加在线打分表单；
+  版本对比表增加「业务评分」行，显示 A/B 加权分与差异
+- 决策记录：`docs/adr/ADR-015-business-review-scoring.md`
+
+### 与版本对比联动
+
+评分绑定 `config_hash` 后，版本对比页并排显示两个版本的业务加权分及差异，
+使改版后的业务质量升降可见，并可进入 ADR-014 评测体系作为人工质量维度。
 
 ---
 
@@ -341,7 +370,7 @@ nDCG@10    : 0.4231
 
 | 项 | 状态 | 方式 |
 |---|---|---|
-| 全量回归 | ✅ 1189 passed | `python -m pytest tests -q` |
+| 全量回归 | ✅ 1644 passed, 1 skipped | `python -m pytest tests -q --no-header -p no:cacheprovider`（381.21s，2026-11-30 实测） |
 | 04.9 验收 | ✅ 11/11 | `python scripts/check_tool_result_semantics.py` |
 | 05.1 验收 | ✅ 10/10 | `python scripts/check_chunking.py` |
 | 源码未越界改动 | ✅ | 19 个核心模块哈希记录 |
@@ -356,4 +385,4 @@ nDCG@10    : 0.4231
 
 ---
 
-**下一步**：等待项目负责人验收 04.9，确认后进入阶段05 下一项任务。
+**下一步**：等待集成方最终检查后推送 `feat/mvp05-cost` 并创建 PR。

@@ -1,6 +1,36 @@
-﻿# CHANGELOG
+# CHANGELOG
 
 本文件记录每个阶段的交付内容与测试基线变化。
+
+---
+
+## [MVP-05] - 2026-11-30
+
+### 业务评审评分回填（business-review-scoring）
+
+**类型**：新功能
+
+**背景**：业务质量评分原先只存在于 Word 评审包的打印勾选框里，系统读不到；
+改版后无法判断业务质量升降。ADR-014 的评测集只覆盖客观指标，缺人工质量维度。
+
+**交付内容**
+
+- 新增 `business_reviews` 独立表（与 `generation_metrics` 同库 `quality.db`），
+  不改 `review_logs`、不改 `articles` 表结构
+- 三维度沿用评审包（事实准确性 / 证据充分性 / 可读性），1–5 分；
+  加权分 `fact*0.3 + evidence*0.3 + readability*0.4`
+- 否决项独立存储，按版本聚合时排除否决行、单独计 `veto_count`；
+  同一 `(article_id, reviewer)` 重复提交为更新
+- `config_hash` 可空：老文章可打分但不进版本对比；有哈希的文章提交时从
+  `generation_metrics` 解析并绑定版本
+- 新增提交 / 查询 / 列表 API；文案库页面增加在线打分表单；
+  版本对比表增加「业务评分」行，显示 A/B 加权分与差异
+- 决策记录：`docs/adr/ADR-015-business-review-scoring.md`
+
+**与版本对比联动**：评分绑定 `config_hash` 后，版本对比页可并排显示两个版本的业务加权分
+及差异，使改版后的业务质量升降可见，并可进入 ADR-014 评测体系作为人工质量维度。
+
+**测试基线**：1644 passed, 1 skipped（2026-11-30 实测，耗时 381.21s）
 
 ---
 
