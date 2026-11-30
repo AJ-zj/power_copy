@@ -111,6 +111,28 @@ def test_missing_db_returns_none(tmp_path):
     assert _resolve_config_hash(tmp_path / "absent.db", "art-x") is None
 
 
+def test_locked_db_raises_instead_of_silent_none(tmp_path):
+    """库被锁必须原样抛错，不能静默存成 NULL（失败关闭）。"""
+    import sqlite3
+
+    import pytest
+
+    from workbench.content_api import _resolve_config_hash
+    from powercopy.ledger.quality_ledger import QualityLedger
+
+    db = tmp_path / "q.db"
+    q = QualityLedger(db)
+    q.record(request_id="r1", article_id="art-x", config_hash="hash-real")
+    blocker = sqlite3.connect(db)
+    try:
+        blocker.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError):
+            _resolve_config_hash(db, "art-x")
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+
 def test_null_config_hash_allowed(client):
     """老文章无哈希时 submit 仍成功，config_hash 为 null。"""
     r = client.post(f"{PREFIX}/articles/art-no-hash/business-review", json={

@@ -84,6 +84,9 @@ def _resolve_config_hash(db_path: Path, article_id: str) -> str | None:
     - generation_metrics 表不存在 → 返回 None。这一条不是多余的：
       `BusinessReviewLedger` 构造时会自建 quality.db（只建业务评分那几张表），
       所以文件往往存在但生成指标表还没有，只判 is_file() 会漏掉这种情形。
+    - 失败关闭：只吞「表不存在」。库被锁 / 磁盘满等 OperationalError
+      必须原样抛出——如果被吞成 None，本该有版本哈希的评分会静默存成 NULL，
+      从此不进版本对比且无人知晓。
     - is_eval=1 的行是评测跑出来的，不能代表业务版本。
     - config_hash='' 是 ADR-013 之前的老行，跳过继续往前找。
     """
@@ -101,9 +104,10 @@ def _resolve_config_hash(db_path: Path, article_id: str) -> str | None:
             """,
             (article_id,),
         ).fetchone()
-    except sqlite3.OperationalError:
-        # 表不存在（或库文件不是合法 sqlite）：当作"还没有生成记录"处理。
-        return None
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
     finally:
         conn.close()
     return row[0] if row else None
