@@ -24,7 +24,13 @@ from powercopy.data.scheduling import (
     load_schedule,
     schedule_to_dict,
 )
-from powercopy.ledger import AdminConfig, ArticleStatus, ContentLedger
+from powercopy.ledger import (
+    AdminConfig,
+    ArticleStatus,
+    BusinessReviewLedger,
+    BusinessReviewRequest,
+    ContentLedger,
+)
 
 REVIEW_ACTIONS = (
     ArticleStatus.APPROVED.value,
@@ -70,8 +76,43 @@ class SettingUpdateRequest(BaseModel):
     value: str = Field(min_length=1, max_length=200)
 
 
+def _resolve_config_hash(db_path: Path, article_id: str) -> str | None:
+    """按 article_id 找最近一次非 eval 且有哈希的生成记录。
+
+    - 只读打开（mode=ro URI），绝不建库、绝不写库。
+    - 库不存在 → 返回 None（干净环境首次访问不能 500）。
+    - generation_metrics 表不存在 → 返回 None。这一条不是多余的：
+      `BusinessReviewLedger` 构造时会自建 quality.db（只建业务评分那几张表），
+      所以文件往往存在但生成指标表还没有，只判 is_file() 会漏掉这种情形。
+    - is_eval=1 的行是评测跑出来的，不能代表业务版本。
+    - config_hash='' 是 ADR-013 之前的老行，跳过继续往前找。
+    """
+    import sqlite3
+
+    if not db_path.is_file():
+        return None
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        row = conn.execute(
+            """
+            SELECT config_hash FROM generation_metrics
+            WHERE article_id=? AND is_eval=0 AND config_hash != ''
+            ORDER BY id DESC LIMIT 1
+            """,
+            (article_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # 表不存在（或库文件不是合法 sqlite）：当作"还没有生成记录"处理。
+        return None
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
 def build_articles_router(storage_dir: Path) -> APIRouter:
     ledger = ContentLedger(storage_dir / "content.db")
+    # 业务评分独立实例：与 build_admin_router 各持一个，共享同一 sqlite 文件。
+    reviews = BusinessReviewLedger(storage_dir / "quality.db")
     router = APIRouter(prefix="/articles", tags=["articles"])
 
     @router.get("")
@@ -88,6 +129,23 @@ def build_articles_router(storage_dir: Path) -> APIRouter:
     @router.get("/stats")
     def article_stats():
         return {"data": ledger.stats()}
+
+    # ---- 业务评分（注意：两段路径必须注册在 `/{article_id}` 之前） ----
+
+    @router.post("/{article_id}/business-review")
+    def submit_business_review(article_id: str, payload: BusinessReviewRequest):
+        """提交/更新一条业务评分。
+
+        不校验文章是否存在：评审包里的文章可能是评测或历史数据，
+        业务方仍要对它打分，卡 404 会挡掉真实需求。
+        版本哈希从生成指标里取最近一次非评测记录，取不到就存 NULL。
+        """
+        config_hash = _resolve_config_hash(storage_dir / "quality.db", article_id)
+        return {"data": reviews.submit(article_id, payload, config_hash)}
+
+    @router.get("/{article_id}/business-review")
+    def list_business_reviews(article_id: str):
+        return {"data": {"reviews": reviews.get(article_id)}}
 
     @router.get("/{article_id}")
     def get_article(article_id: str):
@@ -149,6 +207,8 @@ def build_articles_router(storage_dir: Path) -> APIRouter:
 def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
     admin = AdminConfig(storage_dir / "admin.db")
     cost = CostStore(storage_dir / "cost" / "cost.db")
+    # 业务评分独立实例（与 build_articles_router 各自持有，不共享对象）。
+    reviews = BusinessReviewLedger(storage_dir / "quality.db")
     router = APIRouter(prefix="/admin", tags=["admin"])
 
     # ---- 采集源 ----
@@ -329,6 +389,14 @@ def build_admin_router(project_root: Path, storage_dir: Path) -> APIRouter:
             encoding="utf-8",
         )
         return {"data": {"ok": True, "cases": len(evalset.cases)}}
+
+    # ---- 业务评分 ----
+
+    @router.get("/business-reviews")
+    def list_all_business_reviews():
+        """全表评审行，供管理后台审阅。"""
+        rows = reviews.list_all()
+        return {"data": {"reviews": rows, "count": len(rows)}}
 
     # ---- 报表 ----
 
