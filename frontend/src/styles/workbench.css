@@ -53,7 +53,6 @@ code { overflow-wrap: anywhere; }
 .nav-group a:hover { background: #112931; color: var(--text); }
 .nav-group a[aria-current="page"] { background: #102d36; border-color: #285b66; color: #e1faff; font-weight: 650; }
 .nav-group a[aria-current="page"] svg { color: #84eaff; }
-.nav-group a.nav-future:not([aria-current]) { color: #93a7b0; }
 .nav-active-dot { width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: #84eaff; }
 .sidebar-footer { display: flex; gap: 9px; align-items: center; margin-top: auto; padding: 12px 17px; border-top: 1px solid #1b2c33; }
 .sidebar-footer div { display: grid; }

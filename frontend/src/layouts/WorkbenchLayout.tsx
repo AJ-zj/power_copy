@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import {
-  Activity, Archive, ArrowUpRight, AudioLines, Blocks, BookOpen, ChevronRight, Database,
-  FileClock, FlaskConical, GitBranch, Globe2, LayoutDashboard, Layers3, Menu, Network,
-  FileText, PenLine, Radio, ScanLine, Settings2, Wrench, X, Zap,
+  Activity, Archive, ArrowUpRight, AudioLines, BookOpen, ChevronRight,
+  FileClock, FlaskConical, GitBranch, LayoutDashboard, Menu,
+  FileText, PenLine, Radio, Settings2, Wrench, X, Zap,
 } from 'lucide-react'
 import { useApi } from '../hooks/useApi'
 import type { RuntimeInfo } from '../types/workbench'
@@ -14,22 +14,13 @@ const primary = [
   { path: '/tools', label: 'Tool Registry', icon: Wrench },
 ]
 
+// 数据源注册已合并到管理后台的「采集源」标签，这里只保留技术运维页。
 const data = [
-  { path: '/data/sources', label: '数据源注册', icon: Globe2 },
   { path: '/data/ingestion', label: '采集流水线', icon: GitBranch },
   { path: '/data/policies', label: '政策库', icon: BookOpen },
   { path: '/data/versions', label: '版本历史', icon: FileClock },
   { path: '/data/fetches', label: '采集事件', icon: Radio },
   { path: '/data/archive', label: '原始档案', icon: Archive },
-]
-
-const roadmap = [
-  { path: '/roadmap/rag', label: 'RAG Studio', icon: Layers3 },
-  { path: '/roadmap/memory', label: 'Memory Center', icon: Database },
-  { path: '/roadmap/context', label: 'Context Engineering', icon: Network },
-  { path: '/roadmap/skills', label: 'Skills Library', icon: Blocks },
-  { path: '/roadmap/content', label: 'Content Studio', icon: PenLine },
-  { path: '/roadmap/evaluation', label: 'Evaluation Center', icon: ScanLine },
 ]
 
 const content = [
@@ -46,7 +37,6 @@ const groups = [
   { title: '文案中心', links: content },
   { title: '数据中心', links: data },
   { title: '管理后台', links: admin },
-  { title: '后续研发', links: roadmap },
 ]
 
 export function routeLabel(route: string) {
@@ -59,7 +49,6 @@ export function WorkbenchLayout({ route, children }: { route: string; children: 
   const label = routeLabel(route) ?? '页面'
   const liveStatus = backend.loading ? '正在连接' : backend.error ? '后端离线' : '本地服务在线'
   const dataRoute = route.startsWith('/data/')
-  const roadmapRoute = route.startsWith('/roadmap/')
 
   return <div className="app-shell">
     <a className="skip-link" href="#main-content" onClick={event => {
@@ -76,7 +65,6 @@ export function WorkbenchLayout({ route, children }: { route: string; children: 
           <p>{group.title}</p>
           <ul>{group.links.map(({ path, label, icon: Icon }) =>
             <li key={path}><a href={`#${path}`} aria-current={route === path ? 'page' : undefined}
-              className={path.startsWith('/roadmap/') ? 'nav-future' : undefined}
               onClick={() => setShowNav(false)}>
               <Icon size={16} aria-hidden="true" /><span>{label}</span>
               {route === path && <span className="nav-active-dot" aria-hidden="true" />}
@@ -95,7 +83,7 @@ export function WorkbenchLayout({ route, children }: { route: string; children: 
             aria-label={showNav ? '关闭导航' : '打开导航'} onClick={() => setShowNav(!showNav)}>
             {showNav ? <X size={19} /> : <Menu size={19} />}
           </button>
-          <span>{dataRoute ? '数据中心' : roadmapRoute ? '后续研发' : '工作台'}</span>
+          <span>{dataRoute ? '数据中心' : '工作台'}</span>
           <ChevronRight size={13} aria-hidden="true" /><strong>{label}</strong>
         </div>
         <div className="topbar-actions">

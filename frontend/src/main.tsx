@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Badge, Empty, PageHeading, Panel } from './components/ui'
+import { PageHeading } from './components/ui'
 import { routeLabel, WorkbenchLayout } from './layouts/WorkbenchLayout'
 import Overview from './pages/Overview'
 import { Observability, Playground, ToolsPage } from './pages/Runtime'
@@ -41,10 +41,6 @@ function App() {
   else if (route === '/content/library') page = <ContentLibrary />
   else if (route === '/admin/console') page = <AdminConsole />
   else if (label && route.startsWith('/data/')) page = <DataCenter view={route.slice(6) as DataView} />
-  else if (label && route.startsWith('/roadmap/')) page = <>
-    <PageHeading title={label}><Badge>后续研发</Badge></PageHeading>
-    <Panel><Empty title="尚未接入" description="该模块已预留工作台入口。" /></Panel>
-  </>
   else page = <><PageHeading title="页面不存在" /><a className="button" href="#/overview">返回项目总览</a></>
 
   return <WorkbenchLayout route={route}>{page}</WorkbenchLayout>
