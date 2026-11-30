@@ -456,14 +456,46 @@ interface BusinessReview {
   article_id: string; config_hash: string | null; reviewer: string
   fact_score: number; evidence_score: number; readability_score: number
   weighted_score: number; veto: number; veto_reason: string; note: string
+  updated_at: string
+}
+interface ScoreForm {
+  reviewer: string; fact_score: number; evidence_score: number
+  readability_score: number; veto: boolean; veto_reason: string; note: string
 }
 ```
 
-组件内加 state：`scoring`（`BusinessReview | null`）、`scoreForm`（三个分数默认 4、`reviewer` 默认 `'业务人员'`、`veto` false、`vetoReason` ''、`note` ''）、`scoreSaved`（string）。
+组件内加 state：`scoring`（`BusinessReview | null`）、`scoreForm`（`ScoreForm`）、`scoreSaved`（string）。
+
+**字段名必须是后端契约的 snake_case**（`fact_score` / `evidence_score` / `readability_score` / `veto_reason`）。后端 `BusinessReviewRequest` 是 `extra="forbid"`，写成 `vetoReason` 会直接 422 —— 这是本任务最容易踩的坑。
+
+默认值：
+
+```typescript
+const emptyScoreForm = (): ScoreForm => ({
+  reviewer: '业务人员', fact_score: 4, evidence_score: 4,
+  readability_score: 4, veto: false, veto_reason: '', note: '',
+})
+```
 
 - [ ] **Step 2: 加载已有评分**
 
-`openArticle()` 里在 `get<Article>` 之后追加 `get<{reviews: BusinessReview[]}>(`/articles/${id}/business-review`)`，取 `reviews[0] ?? null` 存进 `scoring`，若有则把表单初值同步为该评分。
+`openArticle()` 里 `setSelected(data)` 之后追加：
+
+```typescript
+const scoreData = await get<{ reviews: BusinessReview[] }>(
+  `/articles/${article.article_id}/business-review`,
+)
+const mine = scoreData.reviews?.[0] ?? null
+setScoring(mine)
+setScoreForm(mine
+  ? { reviewer: mine.reviewer, fact_score: mine.fact_score,
+      evidence_score: mine.evidence_score, readability_score: mine.readability_score,
+      veto: mine.veto === 1, veto_reason: mine.veto_reason, note: mine.note }
+  : emptyScoreForm())
+setScoreSaved('')
+```
+
+切文章时 `setScoring(null)` + `setScoreForm(emptyScoreForm())` 先重置，避免上一篇的分数残留在下一篇。
 
 - [ ] **Step 3: 加提交函数**
 
@@ -472,12 +504,13 @@ const submitScore = async () => {
   if (!selected) return
   setBusy(true)
   try {
-    await post(`/articles/${selected.article_id}/business-review`, scoreForm)
-    const data = await get<{reviews: BusinessReview[]}>(
+    await post<BusinessReview>(
+      `/articles/${selected.article_id}/business-review`, scoreForm)
+    const data = await get<{ reviews: BusinessReview[] }>(
       `/articles/${selected.article_id}/business-review`)
-    setScoring(data.reviews[0] ?? null)
-    setScoreSaved('已保存评分')
-    setTimeout(() => setScoreSaved(''), 2000)
+    setScoring(data.reviews?.[0] ?? null)
+    setScoreSaved('已保存')
+    window.setTimeout(() => setScoreSaved(''), 2500)
   } catch (e) { setError((e as Error).message) }
   finally { setBusy(false) }
 }
@@ -485,11 +518,20 @@ const submitScore = async () => {
 
 - [ ] **Step 4: 渲染表单**
 
-在 `content-actions` 那组按钮之后、`review_logs` 之前插入 `<Panel className="content-scoring">`：三个维度各一行 5 个 radio（`type="radio"` `name` 分别 `fact`/`evidence`/`readability`，`value` 1..5），否决项 checkbox + 原因输入，打分人输入，备注输入，保存按钮，已有评分时显示 `加权分 {scoring.weighted_score}` 与 `Badge`。
+在 `content-actions` 那组按钮之后、`review_logs` 之前插入 `<Panel className="content-scoring">`：
+
+- 标题行「业务评分」+ 已有评分时 `<Badge tone="accent">加权 {scoring.weighted_score}</Badge>` + 命中否决时 `<Badge tone="error">否决</Badge>`
+- 三个维度各一行：标签 + 5 个 radio（`name` 分别 `fact`/`evidence`/`readability`，`value` 1..5，`checked={scoreForm.fact_score === n}`，`onChange` 写回 state）
+- 否决项 checkbox（`scoreForm.veto`）+ 原因 input（`veto_reason`，`disabled={!scoreForm.veto}`）
+- 打分人 input（`reviewer`，必填，空时禁用保存按钮）
+- 备注 input（`note`）
+- 保存按钮（`disabled={busy || !scoreForm.reviewer.trim()}`）+ `scoreSaved` 提示
+
+所有 `onChange` 用 `setScoreForm(prev => ({ ...prev, xxx }))`，不要直接改对象。
 
 - [ ] **Step 5: CSS**
 
-`content.css` 加 `.content-scoring`、`.score-row`、`.score-options` 的深色主题样式（参照现有 `.admin-metrics` / `#11262e` / `var(--accent, #4cc2d4)`）。
+`content.css` 加 `.content-scoring`、`.score-row`、`.score-options`、`.score-option` 的深色主题样式（参照现有 `.admin-metrics` / `#11262e` / `var(--accent, #4cc2d4)`）。radio 用 `accent-color` 适配深色背景，别用浏览器默认白底。
 
 - [ ] **Step 6: TypeScript 检查**
 
@@ -498,7 +540,13 @@ Expected: exit 0
 
 - [ ] **Step 7: Playwright 验证**
 
-打开 `/#/content/library`，点开一篇文章，勾选分数、填打分人、点保存；刷新后确认评分仍在（读库确认 `weighted_score` 正确）。检查 JS 零错误。
+打开 `/#/content/library`，点开一篇文章，勾选分数、填打分人、点保存；刷新后确认评分仍在。检查 JS 零错误。并直连后端确认落库：
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:8000/api/workbench/articles/<article_id>/business-review"
+```
+
+`weighted_score` 要与手算一致（如 4/5/3 → 3.9）。
 
 - [ ] **Step 8: Commit**
 
