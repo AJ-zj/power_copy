@@ -20,6 +20,21 @@ interface VersionRow {
   version_id: string; version_no: number; title: string
   char_count: number; version_kind: string; created_at: string
 }
+interface BusinessReview {
+  article_id: string; config_hash: string | null; reviewer: string
+  fact_score: number; evidence_score: number; readability_score: number
+  weighted_score: number; veto: number; veto_reason: string; note: string
+  updated_at: string
+}
+interface ScoreForm {
+  reviewer: string; fact_score: number; evidence_score: number
+  readability_score: number; veto: boolean; veto_reason: string; note: string
+}
+
+const emptyScoreForm = (): ScoreForm => ({
+  reviewer: '业务人员', fact_score: 4, evidence_score: 4,
+  readability_score: 4, veto: false, veto_reason: '', note: '',
+})
 
 const STATUS_LABEL: Record<string, { text: string; tone: 'success' | 'warning' | 'error' | 'neutral' }> = {
   draft: { text: '草稿', tone: 'neutral' },
@@ -39,6 +54,9 @@ export default function ContentLibrary() {
   const [busy, setBusy] = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [scoring, setScoring] = useState<BusinessReview | null>(null)
+  const [scoreForm, setScoreForm] = useState<ScoreForm>(emptyScoreForm)
+  const [scoreSaved, setScoreSaved] = useState('')
 
   const load = useCallback(async (status: string, keyword: string) => {
     setError('')
@@ -60,6 +78,10 @@ export default function ContentLibrary() {
   useEffect(() => { void load(statusFilter, keyword) }, [load, statusFilter, keyword])
 
   const openArticle = async (article: Article) => {
+    // 切文章先清空上一篇的评分状态，避免残留
+    setScoring(null)
+    setScoreForm(emptyScoreForm())
+    setScoreSaved('')
     setSelected(article)
     setActiveVersion(null)
     setVersions([])
@@ -71,6 +93,16 @@ export default function ContentLibrary() {
         `/articles/${article.article_id}/versions`,
       )
       setVersions(versionsData.versions ?? [])
+      const scoreData = await get<{ reviews: BusinessReview[] }>(
+        `/articles/${article.article_id}/business-review`,
+      )
+      const mine = scoreData.reviews?.[0] ?? null
+      setScoring(mine)
+      setScoreForm(mine
+        ? { reviewer: mine.reviewer, fact_score: mine.fact_score,
+            evidence_score: mine.evidence_score, readability_score: mine.readability_score,
+            veto: mine.veto === 1, veto_reason: mine.veto_reason, note: mine.note }
+        : emptyScoreForm())
     } catch (e) {
       setError((e as Error).message)
     }
@@ -84,6 +116,22 @@ export default function ContentLibrary() {
       const data = await get<Article>(`/articles/${selected.article_id}`)
       setSelected(data)
       await load(statusFilter, keyword)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  const submitScore = async () => {
+    if (!selected) return
+    setBusy(true)
+    try {
+      await post<BusinessReview>(
+        `/articles/${selected.article_id}/business-review`, scoreForm)
+      const data = await get<{ reviews: BusinessReview[] }>(
+        `/articles/${selected.article_id}/business-review`)
+      setScoring(data.reviews?.[0] ?? null)
+      setScoreSaved('已保存')
+      window.setTimeout(() => setScoreSaved(''), 2500)
     } catch (e) {
       setError((e as Error).message)
     } finally { setBusy(false) }
@@ -231,6 +279,88 @@ export default function ContentLibrary() {
                     导出口播稿
                   </button>
                 </div>
+
+                <Panel className="content-scoring">
+                  <div className="admin-panel-head">
+                    <h3>业务评分</h3>
+                    <div className="content-scoring-badges">
+                      {scoring && <Badge tone="accent">加权 {scoring.weighted_score}</Badge>}
+                      {scoring && scoring.veto === 1 && <Badge tone="error">否决</Badge>}
+                    </div>
+                  </div>
+
+                  {([
+                    ['事实准确', 'fact', 'fact_score'],
+                    ['证据充分', 'evidence', 'evidence_score'],
+                    ['可读性', 'readability', 'readability_score'],
+                  ] as const).map(([label, name, field]) => (
+                    <div className="score-row" key={name}>
+                      <span className="score-label">{label}</span>
+                      <div className="score-options">
+                        {[1, 2, 3, 4, 5].map(n => (
+                          <label className="score-option" key={n}>
+                            <input
+                              type="radio"
+                              name={name}
+                              value={n}
+                              checked={scoreForm[field] === n}
+                              onChange={() => setScoreForm(prev => ({ ...prev, [field]: n }))}
+                            />
+                            <span>{n}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="score-row">
+                    <label className="score-option checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={scoreForm.veto}
+                        onChange={e => setScoreForm(prev => ({ ...prev, veto: e.target.checked }))}
+                      />
+                      <span>命中否决</span>
+                    </label>
+                    <input
+                      className="input"
+                      placeholder="否决原因"
+                      value={scoreForm.veto_reason}
+                      disabled={!scoreForm.veto}
+                      onChange={e => setScoreForm(prev => ({ ...prev, veto_reason: e.target.value }))}
+                    />
+                  </div>
+
+                  <div className="score-row">
+                    <label className="score-field">
+                      <span>打分人</span>
+                      <input
+                        className="input"
+                        value={scoreForm.reviewer}
+                        onChange={e => setScoreForm(prev => ({ ...prev, reviewer: e.target.value }))}
+                      />
+                    </label>
+                    <label className="score-field">
+                      <span>备注</span>
+                      <input
+                        className="input"
+                        value={scoreForm.note}
+                        onChange={e => setScoreForm(prev => ({ ...prev, note: e.target.value }))}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="admin-form-actions">
+                    <button
+                      className="button button--primary"
+                      disabled={busy || !scoreForm.reviewer.trim()}
+                      onClick={() => void submitScore()}
+                    >
+                      保存评分
+                    </button>
+                    {scoreSaved && <span className="score-saved">{scoreSaved}</span>}
+                  </div>
+                </Panel>
 
                 {selected.review_logs?.length > 0 && (
                   <Panel className="content-logs">

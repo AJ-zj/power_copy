@@ -149,6 +149,76 @@
 }
 .content-log-time { color: var(--muted, #8fa3ad); font-size: 12px; }
 
+/* ---------- 业务评分 ---------- */
+.content-scoring {
+  margin-top: 12px;
+  background: #0d1e24;
+  border: 1px solid #325362;
+}
+.content-scoring .admin-panel-head h3 { font-size: 15px; }
+.content-scoring-badges {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.content-scoring .input {
+  background: #11262e;
+  border: 1px solid #325362;
+  color: inherit;
+  border-radius: 6px;
+  padding: 5px 9px;
+  min-height: 30px;
+}
+.content-scoring .input:disabled {
+  opacity: 0.5;
+}
+.score-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 0;
+  border-bottom: 1px solid #223b46;
+}
+.score-label {
+  min-width: 72px;
+  font-size: 13px;
+  color: #bdd2db;
+}
+.score-options {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.score-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: #bdd2db;
+  cursor: pointer;
+}
+.score-option input[type=radio] {
+  accent-color: var(--accent, #4cc2d4);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.score-option input[type=checkbox] { width: auto; }
+.score-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted, #8fa3ad);
+  flex: 1 1 200px;
+}
+.score-saved {
+  color: #78e9bf;
+  font-size: 13px;
+  align-self: center;
+}
+
 /* ---------- Admin ---------- */
 .admin-tabs {
   display: flex;
