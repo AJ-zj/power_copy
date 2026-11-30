@@ -234,6 +234,33 @@ ADR 存放位置：`docs/adr/`，命名 `ADR-NNN-短标题.md`。
 
 `docs/` 是唯一真相源，`wiki/` 是派生。改文档先改 `docs/`。
 
+### Agent 开发问题查询约定（项目内试用）
+
+本项目引入了 Hello-Agents 教程作为 Agent 开发的参考知识库（2026-11-30 起试用）。
+教程 clone 在 `_refs/hello-agents/`（已 gitignore，不进项目 Git），
+索引见 `docs/references/hello-agents-index.md`。
+
+**触发条件**：遇到以下设计问题时，先查教程再给建议，不要只凭记忆：
+
+- 决策边界（Workflow vs Agent、ReAct / Plan-and-Solve）
+- RAG（切块、召回、重排序、记忆系统）
+- 上下文工程（token 膨胀、GSSC、长程任务）
+- 智能体评估（评测集、基准、评估体系）
+- 深度研究智能体（TODO 驱动、多阶段研究）
+
+**怎么查**：
+
+```bash
+python scripts/query_agents_ref.py "<关键词>"          # 全局搜
+python scripts/query_agents_ref.py "<关键词>" --chapter 9  # 限定章节
+```
+
+查询返回文件名 + 行号 + 上下文。查到后结合本项目实际给出建议，
+**不要照搬**教程代码——教程是通用方案，本项目有自己的约束（见上文各原则）。
+
+**试用期评估**：试用一段时间，如果确实提升了设计质量且查询顺手，
+再考虑升级为全局 skill；如果用不上，删除索引与脚本即可。
+
 ---
 
 ## 当前技术基线
